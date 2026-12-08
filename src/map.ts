@@ -19,6 +19,7 @@ export class GameMap {
   private routeGlow?: L.Polyline;
   private route?: L.Polyline;
   private routeHead?: L.CircleMarker;
+  private playerColor = '#bafa65';
   private territoryLayer = L.layerGroup();
   private liveTrailLayer = L.layerGroup();
   private territoryById = new Map<string, Territory>();
@@ -43,8 +44,9 @@ export class GameMap {
 
   setUser(position: Position): void {
     const point: L.LatLngExpression = [position.lat, position.lng];
-    if (!this.userMarker) this.userMarker = L.circleMarker(point, { radius: 7, color: '#f4fff7', weight: 3, fillColor: '#bafa65', fillOpacity: 1 }).addTo(this.map);
+    if (!this.userMarker) this.userMarker = L.circleMarker(point, { radius: 7, color: '#f4fff7', weight: 3, fillColor: this.playerColor, fillOpacity: 1 }).addTo(this.map);
     else this.userMarker.setLatLng(point);
+    this.userMarker.setStyle({ fillColor: this.playerColor });
     if (!this.accuracyCircle) this.accuracyCircle = L.circle(point, { radius: position.accuracy, color: '#bafa65', weight: 1, fillOpacity: 0.07, interactive: false }).addTo(this.map);
     else this.accuracyCircle.setLatLng(point).setRadius(position.accuracy);
   }
@@ -53,8 +55,9 @@ export class GameMap {
     const latlngs = points.map((p) => [p.lat, p.lng] as L.LatLngTuple);
     if (!this.routeGlow) this.routeGlow = L.polyline(latlngs, { color: '#101b16', weight: 12, opacity: 0.92, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(this.map);
     else this.routeGlow.setLatLngs(latlngs);
-    if (!this.route) this.route = L.polyline(latlngs, { color: '#d2fa77', weight: 6, opacity: 1, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(this.map);
+    if (!this.route) this.route = L.polyline(latlngs, { color: this.playerColor, weight: 6, opacity: 1, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(this.map);
     else this.route.setLatLngs(latlngs);
+    this.route.setStyle({ color: this.playerColor });
     const head = latlngs.at(-1);
     if (head) {
       if (!this.routeHead) this.routeHead = L.circleMarker(head, { radius: 5, color: '#102017', weight: 2, fillColor: '#f4fff7', fillOpacity: 1, interactive: false }).addTo(this.map);
@@ -82,13 +85,17 @@ export class GameMap {
 
   setCurrentUser(userId: string): void {
     this.currentUserId = userId;
+    this.playerColor = `hsl(${playerHue(userId)} 82% 52%)`;
+    this.route?.setStyle({ color: this.playerColor });
+    this.userMarker?.setStyle({ fillColor: this.playerColor });
     this.renderTerritories();
   }
 
-  setLivePlayers(players: LivePlayerTrail[], currentUserId: string): void {
+  setLivePlayers(players: LivePlayerTrail[], currentUserId: string): number {
     this.currentUserId = currentUserId;
     this.livePlayers = new Map(players.filter((player) => player.id !== currentUserId).map((player) => [player.id, player]));
     this.renderLiveTrails();
+    return players.filter((player) => player.position && Date.now() - player.updatedAt <= 120000).length;
   }
 
   private renderLiveTrails(): void {
@@ -114,9 +121,10 @@ export class GameMap {
     for (const territory of this.territoryById.values()) {
       if (territory.path.length < 4) continue;
       const isMine = territory.ownerId === 'local' || territory.ownerId === this.currentUserId;
-      const hue = isMine ? 82 : playerHue(territory.ownerId);
+      const ownerId = territory.ownerId === 'local' ? this.currentUserId ?? 'local' : territory.ownerId;
+      const hue = playerHue(ownerId);
       L.polygon(territory.path.map(([lat, lng]) => [lat, lng] as L.LatLngTuple), {
-        color: `hsl(${hue} 75% 58%)`, weight: 2, fillColor: `hsl(${hue} 78% 52%)`, fillOpacity: 0.48,
+        color: `hsl(${hue} 82% 48%)`, weight: 2, fillColor: `hsl(${hue} 82% 52%)`, fillOpacity: 0.56,
       }).bindTooltip(`${Math.round(territory.areaM2).toLocaleString()} m² · ${isMine ? 'You' : 'Territory'}`).addTo(this.territoryLayer);
     }
   }

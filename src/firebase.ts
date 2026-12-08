@@ -125,6 +125,24 @@ export interface LivePlayerTrail {
   updatedAt: number;
 }
 
+function decodeCoordinates(value: unknown): [number, number][] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((point): [number, number][] => {
+    if (Array.isArray(point) && point.length === 2
+      && typeof point[0] === 'number' && Number.isFinite(point[0])
+      && typeof point[1] === 'number' && Number.isFinite(point[1])) {
+      return [[point[0], point[1]]];
+    }
+    if (point && typeof point === 'object'
+      && 'lat' in point && 'lng' in point
+      && typeof point.lat === 'number' && Number.isFinite(point.lat)
+      && typeof point.lng === 'number' && Number.isFinite(point.lng)) {
+      return [[point.lat, point.lng]];
+    }
+    return [];
+  });
+}
+
 export async function startTerritorySync(
   onTerritories: (territories: Territory[], userId: string) => void,
   onStatus: (status: string) => void,
@@ -144,9 +162,7 @@ export async function startTerritorySync(
       const territories = snapshot.docs.flatMap((item) => {
         const data = item.data();
         if (typeof data.ownerId !== 'string' || !Array.isArray(data.path)) return [];
-        const path = data.path.filter((point): point is [number, number] => Array.isArray(point)
-          && point.length === 2 && typeof point[0] === 'number' && typeof point[1] === 'number'
-          && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+        const path = decodeCoordinates(data.path);
         if (path.length < 4) return [];
         return [{
           id: item.id,
@@ -170,9 +186,7 @@ export async function startTerritorySync(
       const players = snapshot.docs.flatMap((item) => {
         const data = item.data();
         if (!Array.isArray(data.trail) || typeof data.updatedAt !== 'number') return [];
-        const trail = data.trail.filter((point): point is [number, number] => Array.isArray(point)
-          && point.length === 2 && typeof point[0] === 'number' && typeof point[1] === 'number'
-          && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+        const trail = decodeCoordinates(data.trail);
         const position = Array.isArray(data.position) && data.position.length === 2
           && typeof data.position[0] === 'number' && typeof data.position[1] === 'number'
           && Number.isFinite(data.position[0]) && Number.isFinite(data.position[1])
@@ -201,7 +215,8 @@ export async function savePlayerState(state: CloudPlayerState): Promise<void> {
     }),
     setDoc(doc(db, 'livePlayers', user.uid), {
       displayName: (user.displayName || user.email?.split('@')[0] || `Player ${user.uid.slice(0, 6)}`).slice(0, 40),
-      trail: state.trailActive ? state.activeTrail.map(({ lat, lng }) => [lat, lng]) : [],
+      // Firestore arrays cannot contain nested arrays. Store each GPS point as a map.
+      trail: state.trailActive ? state.activeTrail.map(({ lat, lng }) => ({ lat, lng })) : [],
       trailActive: state.trailActive,
       position: state.position ? [state.position.lat, state.position.lng] : null,
       updatedAt: timestamp,
@@ -216,7 +231,8 @@ export async function publishTerritory(territory: Territory): Promise<void> {
     ownerId: user.uid,
     ownerName: (user.displayName || user.email?.split('@')[0] || `Player ${user.uid.slice(0, 6)}`).slice(0, 40),
     areaM2: territory.areaM2,
-    path: territory.path,
+    // Keep local tuple paths, but encode each point as a map for Firestore.
+    path: territory.path.map(([lat, lng]) => ({ lat, lng })),
     capturedAt: territory.capturedAt,
   });
 }

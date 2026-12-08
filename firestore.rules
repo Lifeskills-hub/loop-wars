@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /territories/{territoryId} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['ownerId', 'areaM2', 'path', 'capturedAt'])
+        && request.resource.data.areaM2 is number
+        && request.resource.data.areaM2 > 0
+        && request.resource.data.areaM2 <= 10000000
+        && request.resource.data.path is list
+        && request.resource.data.path.size() >= 4
+        && request.resource.data.path.size() <= 1000;
+      allow update: if request.auth != null
+        && resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.keys().hasOnly(['ownerId', 'areaM2', 'path', 'capturedAt']);
+      allow delete: if request.auth != null && resource.data.ownerId == request.auth.uid;
+    }
+  }
+}

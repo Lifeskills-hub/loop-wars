@@ -1,0 +1,69 @@
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import { GAME } from './config';
+import type { Position, Territory } from './types';
+
+export class GameMap {
+  readonly map: L.Map;
+  private userMarker?: L.CircleMarker;
+  private accuracyCircle?: L.Circle;
+  private route?: L.Polyline;
+  private territoryLayer = L.layerGroup();
+  private territoryById = new Map<string, Territory>();
+
+  constructor(element: HTMLElement, onMapClick: (position: Position) => void) {
+    this.map = L.map(element, { zoomControl: false, preferCanvas: true }).setView(GAME.defaultCenter, GAME.defaultZoom);
+    L.control.zoom({ position: 'bottomright' }).addTo(this.map);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    }).addTo(this.map);
+    this.territoryLayer.addTo(this.map);
+    this.map.on('click', (event: L.LeafletMouseEvent) => onMapClick({ lat: event.latlng.lat, lng: event.latlng.lng, accuracy: 0, timestamp: Date.now() }));
+  }
+
+  locate(): void {
+    this.map.locate({ setView: true, maxZoom: 17, enableHighAccuracy: true });
+  }
+
+  setUser(position: Position): void {
+    const point: L.LatLngExpression = [position.lat, position.lng];
+    if (!this.userMarker) this.userMarker = L.circleMarker(point, { radius: 7, color: '#f4fff7', weight: 3, fillColor: '#bafa65', fillOpacity: 1 }).addTo(this.map);
+    else this.userMarker.setLatLng(point);
+    if (!this.accuracyCircle) this.accuracyCircle = L.circle(point, { radius: position.accuracy, color: '#bafa65', weight: 1, fillOpacity: 0.07, interactive: false }).addTo(this.map);
+    else this.accuracyCircle.setLatLng(point).setRadius(position.accuracy);
+  }
+
+  setRoute(points: Position[]): void {
+    const latlngs = points.map((p) => [p.lat, p.lng] as L.LatLngTuple);
+    if (!this.route) this.route = L.polyline(latlngs, { color: '#d2fa77', weight: 4, opacity: 0.9, lineCap: 'round', lineJoin: 'round' }).addTo(this.map);
+    else this.route.setLatLngs(latlngs);
+  }
+
+  clearRoute(): void { this.route?.setLatLngs([]); }
+
+  upsertTerritory(territory: Territory): void {
+    this.territoryById.set(territory.id, territory);
+    this.renderTerritories();
+  }
+
+  setTerritories(territories: Territory[]): void {
+    for (const territory of territories) this.territoryById.set(territory.id, territory);
+    this.renderTerritories();
+  }
+
+  private renderTerritories(): void {
+    this.territoryLayer.clearLayers();
+    for (const territory of this.territoryById.values()) {
+      const hue = Number.parseInt(territory.ownerId.slice(0, 6).replace(/[^0-9a-f]/gi, '0').padEnd(6, '0'), 16) % 360;
+      L.polygon(territory.path.map(([lat, lng]) => [lat, lng] as L.LatLngTuple), {
+        color: `hsl(${hue} 75% 65%)`, weight: 2, fillColor: `hsl(${hue} 70% 55%)`, fillOpacity: 0.24,
+      }).bindTooltip(`${Math.round(territory.areaM2).toLocaleString()} m² · ${territory.ownerId === 'local' ? 'You' : 'Territory'}`).addTo(this.territoryLayer);
+    }
+  }
+
+  fit(points: Position[]): void {
+    if (points.length > 1) this.map.fitBounds(L.latLngBounds(points.map((p) => [p.lat, p.lng])), { padding: [35, 35], maxZoom: 17 });
+    else if (points.length === 1) this.map.setView([points[0]!.lat, points[0]!.lng], 17);
+  }
+}

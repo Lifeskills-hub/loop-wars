@@ -261,7 +261,22 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
     gameMap.setCurrentUser(user.uid);
     const login = $<HTMLButtonElement>('google-login');
     login.disabled = false;
-    login.textContent = user.isAnonymous ? 'CONNECT GOOGLE' : 'GOOGLE SAVED';
+    login.replaceChildren();
+    if (user.isAnonymous) {
+      login.textContent = 'CONNECT GOOGLE';
+    } else {
+      if (user.photoURL) {
+        const avatar = document.createElement('img');
+        avatar.className = 'account-avatar';
+        avatar.src = user.photoURL;
+        avatar.alt = '';
+        login.append(avatar);
+      }
+      const accountName = document.createElement('span');
+      accountName.className = 'account-name';
+      accountName.textContent = user.displayName || user.email || 'GOOGLE ACCOUNT';
+      login.append(accountName);
+    }
     login.title = accountLabel(user);
     login.classList.toggle('is-connected', !user.isAnonymous);
   }, (cloudState) => {

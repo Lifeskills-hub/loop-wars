@@ -5,7 +5,8 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow create: if request.auth != null
         && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.keys().hasOnly(['ownerId', 'areaM2', 'path', 'capturedAt'])
+        && request.resource.data.keys().hasOnly(['ownerId', 'ownerName', 'areaM2', 'path', 'capturedAt'])
+        && (!('ownerName' in request.resource.data) || (request.resource.data.ownerName is string && request.resource.data.ownerName.size() <= 40))
         && request.resource.data.areaM2 is number
         && request.resource.data.areaM2 > 0
         && request.resource.data.areaM2 <= 10000000
@@ -15,7 +16,8 @@ service cloud.firestore {
       allow update: if request.auth != null
         && resource.data.ownerId == request.auth.uid
         && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.keys().hasOnly(['ownerId', 'areaM2', 'path', 'capturedAt']);
+        && request.resource.data.keys().hasOnly(['ownerId', 'ownerName', 'areaM2', 'path', 'capturedAt'])
+        && (!('ownerName' in request.resource.data) || (request.resource.data.ownerName is string && request.resource.data.ownerName.size() <= 40));
       allow delete: if request.auth != null && resource.data.ownerId == request.auth.uid;
     }
     match /players/{playerId} {
@@ -32,7 +34,8 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow create, update: if request.auth != null
         && request.auth.uid == playerId
-        && request.resource.data.keys().hasOnly(['trail', 'trailActive', 'position', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['displayName', 'trail', 'trailActive', 'position', 'updatedAt'])
+        && (!('displayName' in request.resource.data) || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 40))
         && request.resource.data.trail is list
         && request.resource.data.trail.size() <= 5000
         && request.resource.data.trailActive is bool

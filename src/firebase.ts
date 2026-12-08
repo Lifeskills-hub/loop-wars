@@ -14,7 +14,7 @@ import {
   type Auth,
   type User,
 } from 'firebase/auth';
-import { collection, doc, getFirestore, onSnapshot, orderBy, query, setDoc, type Firestore } from 'firebase/firestore';
+import { collection, doc, getFirestore, onSnapshot, query, setDoc, type Firestore } from 'firebase/firestore';
 import type { Position, Territory } from './types';
 
 const config = {
@@ -38,10 +38,13 @@ export function clearPendingGoogleLinkUid(): void {
   localStorage.removeItem(pendingAnonymousUidKey);
 }
 
-function connect(): Promise<User | null> {
-  if (connection) return connection;
-  connection = connectOnce();
-  return connection;
+async function connect(): Promise<User | null> {
+  if (!connection) connection = connectOnce();
+  await connection;
+  // Google sign-in may replace an anonymous user when that Google credential
+  // already belongs to another Firebase UID. Always use the current identity
+  // for writes rather than the user object cached when the app first connected.
+  return auth?.currentUser ?? null;
 }
 
 async function connectOnce(): Promise<User | null> {
@@ -116,6 +119,7 @@ export interface CloudPlayerState {
 
 export interface LivePlayerTrail {
   id: string;
+  displayName?: string;
   trail: [number, number][];
   position: [number, number] | null;
   updatedAt: number;
@@ -133,9 +137,27 @@ export async function startTerritorySync(
     if (!user || !db || !auth) { onStatus('Offline mode · saved on this device'); return () => {}; }
     onAccount(user);
     onStatus('Cloud connected');
-    const territoryQuery = query(collection(db, 'territories'), orderBy('capturedAt', 'desc'));
+    // Read the full shared collection. An orderBy would silently exclude older
+    // territory documents that predate the capturedAt field.
+    const territoryQuery = query(collection(db, 'territories'));
     const stopTerritories = onSnapshot(territoryQuery, (snapshot) => {
-      onTerritories(snapshot.docs.map((item) => ({ id: item.id, ...item.data() }) as Territory), auth!.currentUser?.uid ?? user.uid);
+      const territories = snapshot.docs.flatMap((item) => {
+        const data = item.data();
+        if (typeof data.ownerId !== 'string' || !Array.isArray(data.path)) return [];
+        const path = data.path.filter((point): point is [number, number] => Array.isArray(point)
+          && point.length === 2 && typeof point[0] === 'number' && typeof point[1] === 'number'
+          && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+        if (path.length < 4) return [];
+        return [{
+          id: item.id,
+          ownerId: data.ownerId,
+          ownerName: typeof data.ownerName === 'string' ? data.ownerName : undefined,
+          areaM2: typeof data.areaM2 === 'number' ? data.areaM2 : 0,
+          path,
+          capturedAt: typeof data.capturedAt === 'number' ? data.capturedAt : 0,
+        } satisfies Territory];
+      });
+      onTerritories(territories, auth!.currentUser?.uid ?? user.uid);
     }, (error) => onStatus(`Cloud sync paused · ${error.message}`));
     const stopPlayer = onSnapshot(doc(db, 'players', user.uid), (snapshot) => {
       const data = snapshot.data();
@@ -155,7 +177,7 @@ export async function startTerritorySync(
           && typeof data.position[0] === 'number' && typeof data.position[1] === 'number'
           && Number.isFinite(data.position[0]) && Number.isFinite(data.position[1])
           ? data.position as [number, number] : null;
-        return [{ id: item.id, trail, position, updatedAt: data.updatedAt }];
+        return [{ id: item.id, displayName: typeof data.displayName === 'string' ? data.displayName : undefined, trail, position, updatedAt: data.updatedAt }];
       });
       onLivePlayers(players, auth!.currentUser?.uid ?? user.uid);
     }, (error) => onStatus(`Live player sync paused · ${error.message}`));
@@ -178,6 +200,7 @@ export async function savePlayerState(state: CloudPlayerState): Promise<void> {
       updatedAt: timestamp,
     }),
     setDoc(doc(db, 'livePlayers', user.uid), {
+      displayName: (user.displayName || user.email?.split('@')[0] || `Player ${user.uid.slice(0, 6)}`).slice(0, 40),
       trail: state.trailActive ? state.activeTrail.map(({ lat, lng }) => [lat, lng]) : [],
       trailActive: state.trailActive,
       position: state.position ? [state.position.lat, state.position.lng] : null,
@@ -191,6 +214,7 @@ export async function publishTerritory(territory: Territory): Promise<void> {
   if (!user || !db) return;
   await setDoc(doc(db, 'territories', territory.id), {
     ownerId: user.uid,
+    ownerName: (user.displayName || user.email?.split('@')[0] || `Player ${user.uid.slice(0, 6)}`).slice(0, 40),
     areaM2: territory.areaM2,
     path: territory.path,
     capturedAt: territory.capturedAt,

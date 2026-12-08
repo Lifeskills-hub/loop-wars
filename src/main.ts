@@ -275,7 +275,10 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
     gameMap.setTerritories(cloudTerritories);
     const owned = cloudTerritories.filter((t) => t.ownerId === userId);
     const known = new Set(save.territories.map((t) => t.id));
-    for (const territory of owned) if (!known.has(territory.id)) { save.territories.push(territory); known.add(territory.id); }
+    for (const territory of owned) {
+      if (!known.has(territory.id)) { save.territories.push(territory); known.add(territory.id); }
+      if (!territory.ownerName) void publishTerritory(territory).catch(() => {});
+    }
     for (const territory of save.territories.filter((item) => item.ownerId === 'local')) {
       const cloudCopy = cloudTerritories.find((item) => item.id === territory.id);
       if (!cloudCopy) void publishTerritory(territory).catch(() => {});

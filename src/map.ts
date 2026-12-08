@@ -4,13 +4,10 @@ import { GAME } from './config';
 import type { Position, Territory } from './types';
 import type { LivePlayerTrail } from './firebase';
 
-function playerHue(playerId: string): number {
-  let hash = 2166136261;
-  for (let index = 0; index < playerId.length; index += 1) {
-    hash = Math.imul(hash ^ playerId.charCodeAt(index), 16777619);
-  }
-  return (hash >>> 0) % 360;
-}
+const PLAYER_PALETTE = [
+  '#F94144', '#277DA1', '#F8961E', '#43AA8B', '#9B5DE5', '#F15BB5',
+  '#577590', '#90BE6D', '#F9C74F', '#00A6D6', '#B5179E', '#8D5524',
+];
 
 export class GameMap {
   readonly map: L.Map;
@@ -26,6 +23,7 @@ export class GameMap {
   private remotePlayerPane = 'remotePlayerPane';
   private territoryById = new Map<string, Territory>();
   private livePlayers = new Map<string, LivePlayerTrail>();
+  private playerNames = new Map<string, string>();
   private currentUserId?: string;
   private liveTrailRefresh = window.setInterval(() => this.renderLiveTrails(), 15000);
 
@@ -90,9 +88,10 @@ export class GameMap {
     this.renderTerritories();
   }
 
-  setCurrentUser(userId: string): void {
+  setCurrentUser(userId: string, displayName?: string): void {
     this.currentUserId = userId;
-    this.playerColor = `hsl(${playerHue(userId)} 82% 52%)`;
+    if (displayName) this.playerNames.set(userId, displayName);
+    this.playerColor = this.colorForPlayer(userId);
     this.route?.setStyle({ color: this.playerColor });
     this.userMarker?.setStyle({ fillColor: this.playerColor });
     this.renderTerritories();
@@ -101,6 +100,11 @@ export class GameMap {
   setLivePlayers(players: LivePlayerTrail[], currentUserId: string): number {
     this.currentUserId = currentUserId;
     this.livePlayers = new Map(players.filter((player) => player.id !== currentUserId).map((player) => [player.id, player]));
+    for (const player of players) if (player.displayName) this.playerNames.set(player.id, player.displayName);
+    this.playerColor = this.colorForPlayer(currentUserId);
+    this.route?.setStyle({ color: this.playerColor });
+    this.userMarker?.setStyle({ fillColor: this.playerColor });
+    this.renderTerritories();
     this.renderLiveTrails();
     return players.filter((player) => player.id !== currentUserId
       && player.position && Date.now() - player.updatedAt <= 120000).length;
@@ -111,8 +115,8 @@ export class GameMap {
     const now = Date.now();
     for (const player of this.livePlayers.values()) {
       if (now - player.updatedAt > 120000) continue;
-      const color = `hsl(${playerHue(player.id)} 82% 52%)`;
-      const playerLabel = `Player ${player.id.slice(0, 6)}`;
+      const color = this.colorForPlayer(player.id);
+      const playerLabel = this.playerNames.get(player.id) || `Player ${player.id.slice(0, 6)}`;
       if (player.trail.length >= 2) {
         const points = player.trail.map(([lat, lng]) => [lat, lng] as L.LatLngTuple);
         L.polyline(points, { pane: this.remoteTrailPane, color: '#101b16', weight: 10, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(this.liveTrailLayer);
@@ -143,11 +147,37 @@ export class GameMap {
       if (territory.path.length < 4) continue;
       const isMine = territory.ownerId === 'local' || territory.ownerId === this.currentUserId;
       const ownerId = territory.ownerId === 'local' ? this.currentUserId ?? 'local' : territory.ownerId;
-      const hue = playerHue(ownerId);
-      L.polygon(territory.path.map(([lat, lng]) => [lat, lng] as L.LatLngTuple), {
-        color: `hsl(${hue} 82% 42%)`, weight: isMine ? 2 : 3.5, fillColor: `hsl(${hue} 82% 52%)`, fillOpacity: isMine ? 0.42 : 0.32,
+      const color = this.colorForPlayer(ownerId);
+      const points = territory.path.map(([lat, lng]) => [lat, lng] as L.LatLngTuple);
+      const polygon = L.polygon(points, {
+        color, weight: isMine ? 3 : 4, fillColor: color, fillOpacity: 0.52,
       }).bindTooltip(`${Math.round(territory.areaM2).toLocaleString()} m² · ${isMine ? 'You' : 'Territory'}`).addTo(this.territoryLayer);
+
+      // Render an always-visible owner tag near the center of every captured loop.
+      // Use a text node so names from Google/Firebase are rendered as text, not HTML.
+      const ownerName = territory.ownerName || this.playerNames.get(ownerId) || `Player ${ownerId.slice(0, 6)}`;
+      const tag = document.createElement('span');
+      tag.className = 'territory-owner-tag';
+      tag.style.setProperty('--owner-color', color);
+      tag.textContent = ownerName;
+      const label = L.marker(polygon.getBounds().getCenter(), {
+        icon: L.divIcon({ className: 'territory-owner-icon', html: tag, iconSize: [1, 1], iconAnchor: [0, 0] }),
+        keyboard: false,
+        interactive: false,
+      });
+      label.addTo(this.territoryLayer);
     }
+  }
+
+  private colorForPlayer(playerId: string): string {
+    const owners = new Set<string>([...this.territoryById.values()].map((territory) =>
+      territory.ownerId === 'local' ? this.currentUserId || 'local' : territory.ownerId));
+    if (this.currentUserId) owners.add(this.currentUserId);
+    for (const player of this.livePlayers.values()) owners.add(player.id);
+    const sortedOwners = [...owners].sort();
+    const index = Math.max(0, sortedOwners.indexOf(playerId));
+    if (sortedOwners.length <= PLAYER_PALETTE.length) return PLAYER_PALETTE[index % PLAYER_PALETTE.length]!;
+    return `hsl(${Math.round(index * 360 / sortedOwners.length)} 78% 48%)`;
   }
 
   destroy(): void {

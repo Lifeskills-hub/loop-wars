@@ -7,7 +7,9 @@ export class GameMap {
   readonly map: L.Map;
   private userMarker?: L.CircleMarker;
   private accuracyCircle?: L.Circle;
+  private routeGlow?: L.Polyline;
   private route?: L.Polyline;
+  private routeHead?: L.CircleMarker;
   private territoryLayer = L.layerGroup();
   private territoryById = new Map<string, Territory>();
 
@@ -36,11 +38,24 @@ export class GameMap {
 
   setRoute(points: Position[]): void {
     const latlngs = points.map((p) => [p.lat, p.lng] as L.LatLngTuple);
-    if (!this.route) this.route = L.polyline(latlngs, { color: '#d2fa77', weight: 4, opacity: 0.9, lineCap: 'round', lineJoin: 'round' }).addTo(this.map);
+    if (!this.routeGlow) this.routeGlow = L.polyline(latlngs, { color: '#101b16', weight: 12, opacity: 0.92, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(this.map);
+    else this.routeGlow.setLatLngs(latlngs);
+    if (!this.route) this.route = L.polyline(latlngs, { color: '#d2fa77', weight: 6, opacity: 1, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(this.map);
     else this.route.setLatLngs(latlngs);
+    const head = latlngs.at(-1);
+    if (head) {
+      if (!this.routeHead) this.routeHead = L.circleMarker(head, { radius: 5, color: '#102017', weight: 2, fillColor: '#f4fff7', fillOpacity: 1, interactive: false }).addTo(this.map);
+      else this.routeHead.setLatLng(head);
+      this.routeHead.setStyle({ opacity: 1, fillOpacity: 1 });
+    }
   }
 
-  clearRoute(): void { this.route?.setLatLngs([]); }
+  clearRoute(): void {
+    this.routeGlow?.setLatLngs([]);
+    this.route?.setLatLngs([]);
+    this.routeHead?.setLatLng(this.map.getCenter());
+    this.routeHead?.setStyle({ opacity: 0, fillOpacity: 0 });
+  }
 
   upsertTerritory(territory: Territory): void {
     this.territoryById.set(territory.id, territory);

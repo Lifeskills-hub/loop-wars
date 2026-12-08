@@ -93,6 +93,40 @@ function renderStats(): void {
   ui.loops.textContent = String(save.loops);
 }
 
+function renderGoogleAccount(user: {
+  isAnonymous: boolean;
+  providerData: Array<{ providerId: string; photoURL: string | null; displayName: string | null; email: string | null }>;
+  photoURL: string | null;
+  displayName: string | null;
+  email: string | null;
+}): void {
+  const login = $<HTMLButtonElement>('google-login');
+  login.disabled = false;
+  const googleIdentity = user.providerData.find((provider) => provider.providerId === 'google.com');
+  const googleConnected = Boolean(googleIdentity) || (!user.isAnonymous && Boolean(user.email));
+  login.replaceChildren();
+  if (!googleConnected) {
+    login.textContent = 'CONNECT GOOGLE';
+  } else {
+    const photoURL = user.photoURL || googleIdentity?.photoURL;
+    if (photoURL) {
+      const avatar = document.createElement('img');
+      avatar.className = 'account-avatar';
+      avatar.src = photoURL;
+      avatar.alt = '';
+      login.append(avatar);
+    }
+    const accountName = document.createElement('span');
+    accountName.className = 'account-name';
+    accountName.textContent = user.displayName || googleIdentity?.displayName || user.email || googleIdentity?.email || 'GOOGLE ACCOUNT';
+    login.append(accountName);
+  }
+  login.title = googleConnected
+    ? user.email || googleIdentity?.email || user.displayName || 'Google account connected'
+    : 'Guest account · connect Google to back up your game';
+  login.classList.toggle('is-connected', googleConnected);
+}
+
 function updateSession(): void {
   const distance = path.slice(1).reduce((sum, p, index) => sum + distanceMeters(path[index]!, p), 0);
   ui.distance.textContent = distance >= 1000 ? `${(distance / 1000).toFixed(2)} km` : `${Math.round(distance)} m`;
@@ -194,9 +228,15 @@ ui.start.addEventListener('click', () => {
 });
 ui.mobileStart.addEventListener('click', () => ui.start.click());
 $<HTMLButtonElement>('google-login').addEventListener('click', () => {
-  void import('./firebase').then(({ signInWithGoogle }) => signInWithGoogle()).catch((error) => {
+  void import('./firebase').then(({ signInWithGoogle }) => signInWithGoogle()).then((user) => renderGoogleAccount(user)).catch((error) => {
     const message = error instanceof Error ? error.message : 'Google sign-in could not start.';
-    showToast(message.includes('auth/operation-not-allowed') ? 'Enable Google sign-in in Firebase Authentication first.' : message);
+    const code = (error as { code?: string }).code;
+    const friendlyMessage = code === 'auth/popup-blocked'
+      ? 'Your browser blocked the Google sign-in window. Allow popups for this site and try again.'
+      : code === 'auth/operation-not-allowed'
+        ? 'Google sign-in is not enabled in Firebase Authentication.'
+        : message;
+    showToast(friendlyMessage);
   });
 });
 $<HTMLButtonElement>('locate').addEventListener('click', () => gameMap.locate());
@@ -218,6 +258,7 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
   let territoriesReady = false;
   let playerStateReady = false;
   let gpsStarted = false;
+  let ownershipMigrationRunning = false;
   const startGpsAfterRestore = (): void => {
     if (gpsStarted || !territoriesReady || !playerStateReady) return;
     gpsStarted = true;
@@ -229,7 +270,7 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
     gpsStarted = true;
     tracker.start();
   }, 5000);
-  void import('./firebase').then(({ startTerritorySync, publishTerritory, accountLabel }) => startTerritorySync((cloudTerritories, userId) => {
+  void import('./firebase').then(({ startTerritorySync, publishTerritory, getPendingGoogleLinkUid, clearPendingGoogleLinkUid }) => startTerritorySync((cloudTerritories, userId) => {
     gameMap.setCurrentUser(userId);
     gameMap.setTerritories(cloudTerritories);
     const owned = cloudTerritories.filter((t) => t.ownerId === userId);
@@ -249,6 +290,32 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
         }
       }
     }
+    const previousUid = getPendingGoogleLinkUid();
+    if (previousUid === userId) clearPendingGoogleLinkUid();
+    if (previousUid && previousUid !== userId && !ownershipMigrationRunning) {
+      const migratedTerritories = cloudTerritories
+        .filter((territory) => territory.ownerId === previousUid)
+        .map((territory) => ({ ...territory, id: `${territory.id}-migrated-${userId}`, ownerId: userId }));
+      const existingIds = new Set(cloudTerritories.map((territory) => territory.id));
+      const pendingCopies = migratedTerritories.filter((territory) => !existingIds.has(territory.id));
+      if (pendingCopies.length) {
+        ownershipMigrationRunning = true;
+        pendingCopies.forEach((territory) => {
+          save.territories.push(territory);
+          gameMap.upsertTerritory(territory);
+        });
+        save.totalAreaM2 = save.territories.reduce((sum, territory) => sum + territory.areaM2, 0);
+        save.loops = save.territories.filter((territory) => !territory.id.startsWith('spawn-')).length;
+        saveGame(save);
+        renderStats();
+        void Promise.all(pendingCopies.map((territory) => publishTerritory(territory)))
+          .then(() => clearPendingGoogleLinkUid())
+          .catch((error) => { ui.cloud.textContent = `Territory transfer paused · ${error instanceof Error ? error.message : 'retry after sign-in'}`; })
+          .finally(() => { ownershipMigrationRunning = false; });
+      } else {
+        clearPendingGoogleLinkUid();
+      }
+    }
     if (save.territories.length) {
       save.totalAreaM2 = save.territories.reduce((sum, t) => sum + t.areaM2, 0);
       save.loops = save.territories.filter((t) => !t.id.startsWith('spawn-')).length;
@@ -259,31 +326,7 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
     startGpsAfterRestore();
   }, (status) => { ui.cloud.textContent = status; }, (user) => {
     gameMap.setCurrentUser(user.uid);
-    const login = $<HTMLButtonElement>('google-login');
-    login.disabled = false;
-    const googleIdentity = user.providerData.find((provider) => provider.providerId === 'google.com');
-    const googleConnected = Boolean(googleIdentity) || (!user.isAnonymous && Boolean(user.email));
-    login.replaceChildren();
-    if (!googleConnected) {
-      login.textContent = 'CONNECT GOOGLE';
-    } else {
-      const photoURL = user.photoURL || googleIdentity?.photoURL;
-      if (photoURL) {
-        const avatar = document.createElement('img');
-        avatar.className = 'account-avatar';
-        avatar.src = photoURL;
-        avatar.alt = '';
-        login.append(avatar);
-      }
-      const accountName = document.createElement('span');
-      accountName.className = 'account-name';
-      accountName.textContent = user.displayName || googleIdentity?.displayName || user.email || googleIdentity?.email || 'GOOGLE ACCOUNT';
-      login.append(accountName);
-    }
-    login.title = googleConnected
-      ? user.email || googleIdentity?.email || user.displayName || 'Google account connected'
-      : accountLabel(user);
-    login.classList.toggle('is-connected', googleConnected);
+    renderGoogleAccount(user);
   }, (cloudState) => {
     if (cloudState && !(save.trailActive && save.activeTrail.length >= cloudState.activeTrail.length)) {
       path = cloudState.activeTrail;

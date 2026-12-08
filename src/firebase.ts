@@ -4,13 +4,13 @@ import {
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
-  linkWithRedirect,
+  linkWithPopup,
   onIdTokenChanged,
   onAuthStateChanged,
   setPersistence,
   signInAnonymously,
   signInWithCredential,
-  signInWithRedirect,
+  signInWithPopup,
   type Auth,
   type User,
 } from 'firebase/auth';
@@ -28,6 +28,15 @@ export const firebaseReady = Object.values(config).every(Boolean);
 let auth: Auth | undefined;
 let db: Firestore | undefined;
 let connection: Promise<User | null> | undefined;
+const pendingAnonymousUidKey = 'loop-wars-pending-google-link-uid';
+
+export function getPendingGoogleLinkUid(): string | null {
+  return localStorage.getItem(pendingAnonymousUidKey);
+}
+
+export function clearPendingGoogleLinkUid(): void {
+  localStorage.removeItem(pendingAnonymousUidKey);
+}
 
 function connect(): Promise<User | null> {
   if (connection) return connection;
@@ -74,16 +83,29 @@ export function accountLabel(user: User): string {
   return user.isAnonymous ? 'Guest · not backed up to Google' : user.displayName || user.email || 'Google account connected';
 }
 
-export async function signInWithGoogle(): Promise<void> {
+export async function signInWithGoogle(): Promise<User> {
   if (!auth?.currentUser) throw new Error('Game account is still connecting. Try again in a moment.');
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   if (auth.currentUser.isAnonymous) {
-    // Linking preserves the anonymous UID, so existing Firestore territories stay owned by this player.
-    await linkWithRedirect(auth.currentUser, provider);
-  } else {
-    await signInWithRedirect(auth, provider);
+    const anonymousUid = auth.currentUser.uid;
+    localStorage.setItem(pendingAnonymousUidKey, anonymousUid);
+    try {
+      // Popup linking avoids third-party storage restrictions and keeps this player's UID and territory ownership.
+      const result = await linkWithPopup(auth.currentUser, provider);
+      clearPendingGoogleLinkUid();
+      return result.user;
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      const credential = GoogleAuthProvider.credentialFromError(error as FirebaseError);
+      if (credential && (code === 'auth/credential-already-in-use' || code === 'auth/email-already-in-use')) {
+        // Keep the old UID so the game can copy its owned territories to the existing Google account.
+        return (await signInWithCredential(auth, credential)).user;
+      }
+      throw error;
+    }
   }
+  return (await signInWithPopup(auth, provider)).user;
 }
 
 export interface CloudPlayerState {

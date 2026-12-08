@@ -14,9 +14,9 @@ root.innerHTML = `
       <section class="map-wrap"><div id="map" aria-label="Live territory map"></div><div class="map-chip"><span class="live-dot"></span><span id="gps-label">MAP READY</span></div><div class="map-legend"><i></i> YOUR TERRITORY <i class="legend-route"></i> YOUR ROUTE</div><button class="mobile-start" id="mobile-start">START A LOOP <span>↗</span></button></section>
       <aside class="panel"><div class="eyebrow">CLAIM THE GROUND YOU WALK</div><h1>Every block<br/>is <em>up for grabs.</em></h1><p class="intro">Walk a loop. Close it where you started. Everything inside becomes yours.</p>
         <div class="stats-grid"><div class="stat-card"><span class="stat-label">GROUND CLAIMED</span><strong id="area-stat">0 <small>m²</small></strong></div><div class="stat-card"><span class="stat-label">LOOPS CLOSED</span><strong id="loop-stat">0</strong></div></div>
-        <div class="session-card"><div class="session-head"><span class="stat-label">CURRENT WALK</span><span class="recording" id="recording"><i></i> READY</span></div><div class="session-stats"><div><small>DISTANCE</small><strong id="distance-stat">0 m</strong></div><div><small>TRACK POINTS</small><strong id="points-stat">0</strong></div></div><div class="progress-track"><div id="progress" class="progress-fill"></div></div><p id="hint" class="hint">Start walking, then return within 35 m of your start.</p></div>
-        <button class="start-button" id="start"><span class="play">▶</span><span id="start-label">START A LOOP</span><span class="button-arrow">↗</span></button>
-        <div class="microcopy"><span class="gps-icon">⌖</span> GPS works best outdoors with location enabled.</div>
+        <div class="session-card"><div class="session-head"><span class="stat-label">CURRENT WALK</span><span class="recording" id="recording"><i></i> READY</span></div><div class="session-stats"><div><small>DISTANCE</small><strong id="distance-stat">0 m</strong></div><div><small>TRACK POINTS</small><strong id="points-stat">0</strong></div></div><div class="progress-track"><div id="progress" class="progress-fill"></div></div><p id="hint" class="hint">GPS starts automatically. Walk a loop and return near your start to claim it.</p></div>
+        <button class="start-button" id="start"><span class="play">▶</span><span id="start-label">CONNECTING GPS…</span><span class="button-arrow">↗</span></button>
+        <div class="microcopy"><span class="gps-icon">⌖</span> Allow location access when your browser asks.</div>
         <div class="panel-footer"><button id="reset" class="text-button">Reset my local game</button><span id="save-label">SAVED ON THIS DEVICE</span></div>
       </aside>
     </section>
@@ -51,9 +51,10 @@ const tracker = new GpsTracker((position, newPath) => {
   ui.recording.classList.toggle('is-live', status === 'tracking');
   ui.recording.innerHTML = status === 'tracking' ? '<i></i> RECORDING' : '<i></i> READY';
   ui.hint.textContent = message ?? 'Start walking, then return within 35 m of your start.';
-  ui.startLabel.textContent = status === 'tracking' ? 'STOP & SAVE ROUTE' : 'START A LOOP';
+  const actionLabel = status === 'tracking' ? 'PAUSE GPS' : status === 'error' || status === 'unsupported' ? 'RETRY GPS' : tracker.path.length ? 'RESUME GPS' : 'START GPS';
+  ui.startLabel.textContent = actionLabel;
   ui.start.classList.toggle('is-stop', status === 'tracking');
-  ui.mobileStart.textContent = status === 'tracking' ? 'STOP & SAVE ROUTE' : 'START A LOOP ↗';
+  ui.mobileStart.textContent = `${actionLabel}${status === 'tracking' ? '' : ' ↗'}`;
 });
 
 function renderStats(): void {
@@ -65,7 +66,9 @@ function updateSession(): void {
   const distance = path.slice(1).reduce((sum, p, index) => sum + distanceMeters(path[index]!, p), 0);
   ui.distance.textContent = distance >= 1000 ? `${(distance / 1000).toFixed(2)} km` : `${Math.round(distance)} m`;
   ui.points.textContent = String(path.length);
-  const proximity = path.length ? Math.max(0, 1 - distanceMeters(path[0]!, path.at(-1)!) / GAME.closeRadiusM) : 0;
+  const proximity = path.length >= 4 && distance >= GAME.minLoopDistanceM
+    ? Math.max(0, 1 - distanceMeters(path[0]!, path.at(-1)!) / GAME.closeRadiusM)
+    : 0;
   ui.progress.style.width = `${Math.round(proximity * 100)}%`;
 }
 
@@ -78,26 +81,32 @@ function showToast(message: string): void {
 
 function endWalk(clear = false): void {
   tracker.stop();
-  if (clear) path = [];
+  if (clear) { path = []; tracker.clearPath(); }
   updateSession();
-  ui.startLabel.textContent = 'START A LOOP';
+  ui.startLabel.textContent = path.length ? 'RESUME GPS' : 'START GPS';
   ui.start.classList.remove('is-stop');
   ui.recording.classList.remove('is-live');
   ui.recording.innerHTML = '<i></i> READY';
   ui.gps.textContent = 'MAP READY';
+  ui.mobileStart.textContent = path.length ? 'RESUME GPS ↗' : 'START GPS ↗';
   gameMap.clearRoute();
   if (!clear && path.length > 1) gameMap.setRoute(path);
 }
 
 function tryCapture(current: Position): void {
   if (path.length < 4) return;
+  const walkedMeters = path.slice(1).reduce((sum, point, index) => sum + distanceMeters(path[index]!, point), 0);
+  if (walkedMeters < GAME.minLoopDistanceM) return;
   const start = path[0]!;
   if (distanceMeters(start, current) > GAME.closeRadiusM) return;
-  if (distanceMeters(path[0]!, path[1]!) < 8 || distanceMeters(path.at(-2)!, current) < 8) return;
-  const areaM2 = polygonAreaM2(path);
+  const closedPath = [...path, { ...start, timestamp: current.timestamp }];
+  const areaM2 = polygonAreaM2(closedPath);
   if (!Number.isFinite(areaM2) || areaM2 < GAME.minAreaM2) {
-    showToast('Loop too small to claim. Make a wider loop and try again.');
-    endWalk(true);
+    tracker.reanchor(current);
+    path = [current];
+    gameMap.setRoute(path);
+    updateSession();
+    showToast(`Loop was too small to claim. A new loop has started; aim for at least ${GAME.minAreaM2} m².`);
     return;
   }
   if (areaM2 > GAME.maxAreaM2) {
@@ -105,7 +114,7 @@ function tryCapture(current: Position): void {
     endWalk(true);
     return;
   }
-  const pathPoints = path.map((p) => [p.lat, p.lng] as [number, number]);
+  const pathPoints = closedPath.map((p) => [p.lat, p.lng] as [number, number]);
   const territory: Territory = { id: `${Date.now()}-${crypto.randomUUID()}`, ownerId: 'local', areaM2, path: pathPoints, capturedAt: Date.now() };
   save.territories.push(territory);
   save.totalAreaM2 += areaM2;
@@ -114,8 +123,11 @@ function tryCapture(current: Position): void {
   gameMap.upsertTerritory(territory);
   renderStats();
   ui.save.textContent = 'SAVED ON THIS DEVICE';
-  showToast(`Ground captured · ${formatArea(areaM2)} added to your map.`);
-  endWalk(true);
+  showToast(`Ground captured · ${formatArea(areaM2)} added. GPS is ready for another loop.`);
+  tracker.reanchor(current);
+  path = [current];
+  gameMap.setRoute(path);
+  updateSession();
   void publish(territory);
 }
 
@@ -131,7 +143,7 @@ async function publish(territory: Territory): Promise<void> {
 
 ui.start.addEventListener('click', () => {
   if (tracker.status === 'tracking') endWalk();
-  else { path = []; updateSession(); gameMap.clearRoute(); tracker.start(); }
+  else { path = tracker.path; if (path.length) gameMap.setRoute(path); updateSession(); tracker.start(); }
 });
 ui.mobileStart.addEventListener('click', () => ui.start.click());
 $<HTMLButtonElement>('locate').addEventListener('click', () => gameMap.locate());
@@ -164,3 +176,7 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
 }
 
 window.addEventListener('beforeunload', () => tracker.stop());
+
+// The browser prompts for location on first visit. Once allowed, tracking starts
+// automatically on every visit without an extra start action.
+tracker.start();

@@ -1,6 +1,7 @@
 export const GAME = {
   storageKey: 'loop-wars-save-v1',
   closeRadiusM: 35,
+  minLoopDistanceM: 25,
   minAreaM2: 100,
   maxAreaM2: 10_000_000,
   maxAccuracyM: 50,

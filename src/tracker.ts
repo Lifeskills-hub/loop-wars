@@ -14,7 +14,6 @@ export class GpsTracker {
   start(): void {
     if (!('geolocation' in navigator)) { this.status = 'unsupported'; this.onStatus(this.status, 'This browser does not support GPS.'); return; }
     if (this.watchId !== null) return;
-    this.positions = [];
     this.status = 'tracking';
     this.onStatus(this.status, 'Waiting for a GPS fix…');
     this.watchId = navigator.geolocation.watchPosition((fix) => {
@@ -35,6 +34,9 @@ export class GpsTracker {
       this.stop();
     }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
   }
+
+  reanchor(position: Position): void { this.positions = [position]; }
+  clearPath(): void { this.positions = []; }
 
   stop(): Position[] {
     if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);

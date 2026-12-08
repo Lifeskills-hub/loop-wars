@@ -191,6 +191,7 @@ export class GameMap {
   }
 
   private colorForPlayer(playerId: string): string {
+    if (playerId === 'local' && !this.currentUserId) return this.playerColor;
     const owners = new Set<string>([...this.territoryById.values()].map((territory) =>
       territory.ownerId === 'local' ? this.currentUserId || 'local' : territory.ownerId));
     if (this.currentUserId) owners.add(this.currentUserId);
@@ -216,21 +217,7 @@ export class GameMap {
   private renderLegend(): void {
     if (!this.legendElement) return;
     this.legendElement.replaceChildren();
-    this.legendElement.setAttribute('aria-label', 'Map legend: squares show land and lines show trails; each player has their own color.');
-
-    const landKey = document.createElement('span');
-    landKey.className = 'legend-key';
-    const landShape = document.createElement('i');
-    landShape.className = 'legend-land';
-    landKey.append(landShape, document.createTextNode('LAND'));
-    this.legendElement.append(landKey);
-
-    const trailKey = document.createElement('span');
-    trailKey.className = 'legend-key';
-    const trailShape = document.createElement('i');
-    trailShape.className = 'legend-route';
-    trailKey.append(trailShape, document.createTextNode('TRAIL'));
-    this.legendElement.append(trailKey);
+    this.legendElement.setAttribute('aria-label', 'Player color swatches. Squares show land and lines show trails.');
 
     const owners = new Set<string>();
     for (const territory of this.territoryById.values()) {
@@ -238,22 +225,20 @@ export class GameMap {
     }
     if (this.currentUserId) owners.add(this.currentUserId);
     for (const player of this.livePlayers.values()) owners.add(player.id);
+    if (!owners.size) owners.add('local');
 
     for (const ownerId of [...owners].sort()) {
       const color = this.colorForPlayer(ownerId);
-      const ownedTerritory = [...this.territoryById.values()].find((item) => item.ownerId === ownerId || (item.ownerId === 'local' && ownerId === this.currentUserId));
-      const name = ownerId === this.currentUserId ? 'YOU' : this.playerNames.get(ownerId) || ownedTerritory?.ownerName || `Player ${ownerId.slice(0, 6)}`;
       const entry = document.createElement('span');
       entry.className = 'legend-owner';
+      entry.setAttribute('aria-label', 'Player territory and trail color');
       const landSwatch = document.createElement('i');
       landSwatch.className = 'legend-land';
       landSwatch.style.backgroundColor = color;
       const trailSwatch = document.createElement('i');
       trailSwatch.className = 'legend-route';
       trailSwatch.style.backgroundColor = color;
-      const label = document.createElement('span');
-      label.textContent = name;
-      entry.append(landSwatch, trailSwatch, label);
+      entry.append(landSwatch, trailSwatch);
       this.legendElement.append(entry);
     }
   }

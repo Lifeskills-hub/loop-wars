@@ -2,7 +2,7 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /territories/{territoryId} {
-      allow read: if true;
+      allow read: if request.auth != null;
       allow create: if request.auth != null
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.keys().hasOnly(['ownerId', 'areaM2', 'path', 'capturedAt'])
@@ -26,6 +26,17 @@ service cloud.firestore {
         && request.resource.data.activeTrail is list
         && request.resource.data.activeTrail.size() <= 5000
         && request.resource.data.trailActive is bool
+        && request.resource.data.updatedAt is number;
+    }
+    match /livePlayers/{playerId} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null
+        && request.auth.uid == playerId
+        && request.resource.data.keys().hasOnly(['trail', 'trailActive', 'updatedAt'])
+        && request.resource.data.trail is list
+        && request.resource.data.trail.size() <= 5000
+        && request.resource.data.trailActive is bool
+        && (!request.resource.data.trailActive || request.resource.data.trail.size() >= 2)
         && request.resource.data.updatedAt is number;
     }
   }

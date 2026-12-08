@@ -13,7 +13,7 @@ import {
   type Auth,
   type User,
 } from 'firebase/auth';
-import { collection, doc, getFirestore, onSnapshot, orderBy, query, setDoc, type Firestore } from 'firebase/firestore';
+import { collection, doc, getFirestore, onSnapshot, orderBy, query, setDoc, where, type Firestore } from 'firebase/firestore';
 import type { Position, Territory } from './types';
 
 const config = {
@@ -88,11 +88,18 @@ export interface CloudPlayerState {
   trailActive: boolean;
 }
 
+export interface LivePlayerTrail {
+  id: string;
+  trail: [number, number][];
+  updatedAt: number;
+}
+
 export async function startTerritorySync(
   onTerritories: (territories: Territory[], userId: string) => void,
   onStatus: (status: string) => void,
   onAccount: (user: User) => void,
   onPlayerState: (state: CloudPlayerState | null) => void,
+  onLivePlayers: (players: LivePlayerTrail[], currentUserId: string) => void,
 ): Promise<() => void> {
   try {
     const user = await connect();
@@ -109,8 +116,20 @@ export async function startTerritorySync(
         ? { activeTrail: data.activeTrail as Position[], trailActive: data.trailActive === true }
         : null);
     }, (error) => onStatus(`Cloud save paused · ${error.message}`));
+    const livePlayerQuery = query(collection(db, 'livePlayers'), where('trailActive', '==', true));
+    const stopLivePlayers = onSnapshot(livePlayerQuery, (snapshot) => {
+      const players = snapshot.docs.flatMap((item) => {
+        const data = item.data();
+        if (!Array.isArray(data.trail) || typeof data.updatedAt !== 'number') return [];
+        const trail = data.trail.filter((point): point is [number, number] => Array.isArray(point)
+          && point.length === 2 && typeof point[0] === 'number' && typeof point[1] === 'number'
+          && Number.isFinite(point[0]) && Number.isFinite(point[1]));
+        return [{ id: item.id, trail, updatedAt: data.updatedAt }];
+      });
+      onLivePlayers(players, auth!.currentUser?.uid ?? user.uid);
+    }, (error) => onStatus(`Live player sync paused · ${error.message}`));
     const stopAuth = onAuthStateChanged(auth, (currentUser) => { if (currentUser) onAccount(currentUser); });
-    return () => { stopTerritories(); stopPlayer(); stopAuth(); };
+    return () => { stopTerritories(); stopPlayer(); stopLivePlayers(); stopAuth(); };
   } catch (error) {
     onStatus(`Offline mode · ${error instanceof Error ? error.message : 'Firebase unavailable'}`);
     return () => {};
@@ -120,11 +139,19 @@ export async function startTerritorySync(
 export async function savePlayerState(state: CloudPlayerState): Promise<void> {
   const user = await connect();
   if (!user || !db) return;
-  await setDoc(doc(db, 'players', user.uid), {
-    activeTrail: state.activeTrail,
-    trailActive: state.trailActive,
-    updatedAt: Date.now(),
-  });
+  const timestamp = Date.now();
+  await Promise.all([
+    setDoc(doc(db, 'players', user.uid), {
+      activeTrail: state.activeTrail,
+      trailActive: state.trailActive,
+      updatedAt: timestamp,
+    }),
+    setDoc(doc(db, 'livePlayers', user.uid), {
+      trail: state.trailActive ? state.activeTrail.map(({ lat, lng }) => [lat, lng]) : [],
+      trailActive: state.trailActive,
+      updatedAt: timestamp,
+    }),
+  ]);
 }
 
 export async function publishTerritory(territory: Territory): Promise<void> {

@@ -277,6 +277,8 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
     if (save.trailActive && (!cloudState || save.activeTrail.length > cloudState.activeTrail.length)) persistProgress(true);
     playerStateReady = true;
     startGpsAfterRestore();
+  }, (players, userId) => {
+    gameMap.setLivePlayers(players, userId);
   })).then(() => { /* Firestore snapshots bootstrap GPS before tracking begins. */ })
     .catch(() => { ui.cloud.textContent = 'Local save ready'; tracker.start(); });
 } else {

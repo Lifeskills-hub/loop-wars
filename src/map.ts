@@ -2,6 +2,15 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { GAME } from './config';
 import type { Position, Territory } from './types';
+import type { LivePlayerTrail } from './firebase';
+
+function playerHue(playerId: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < playerId.length; index += 1) {
+    hash = Math.imul(hash ^ playerId.charCodeAt(index), 16777619);
+  }
+  return (hash >>> 0) % 360;
+}
 
 export class GameMap {
   readonly map: L.Map;
@@ -11,8 +20,11 @@ export class GameMap {
   private route?: L.Polyline;
   private routeHead?: L.CircleMarker;
   private territoryLayer = L.layerGroup();
+  private liveTrailLayer = L.layerGroup();
   private territoryById = new Map<string, Territory>();
+  private livePlayers = new Map<string, LivePlayerTrail>();
   private currentUserId?: string;
+  private liveTrailRefresh = window.setInterval(() => this.renderLiveTrails(), 15000);
 
   constructor(element: HTMLElement) {
     this.map = L.map(element, { zoomControl: false, preferCanvas: true }).setView(GAME.defaultCenter, GAME.defaultZoom);
@@ -22,6 +34,7 @@ export class GameMap {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(this.map);
     this.territoryLayer.addTo(this.map);
+    this.liveTrailLayer.addTo(this.map);
   }
 
   locate(): void {
@@ -72,16 +85,43 @@ export class GameMap {
     this.renderTerritories();
   }
 
+  setLivePlayers(players: LivePlayerTrail[], currentUserId: string): void {
+    this.currentUserId = currentUserId;
+    this.livePlayers = new Map(players.filter((player) => player.id !== currentUserId).map((player) => [player.id, player]));
+    this.renderLiveTrails();
+  }
+
+  private renderLiveTrails(): void {
+    this.liveTrailLayer.clearLayers();
+    const now = Date.now();
+    for (const player of this.livePlayers.values()) {
+      if (now - player.updatedAt > 120000 || player.trail.length < 2) continue;
+      const color = `hsl(${playerHue(player.id)} 82% 52%)`;
+      const points = player.trail.map(([lat, lng]) => [lat, lng] as L.LatLngTuple);
+      L.polyline(points, { color: '#101b16', weight: 10, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(this.liveTrailLayer);
+      L.polyline(points, { color, weight: 5, opacity: 0.95, lineCap: 'round', lineJoin: 'round', interactive: false })
+        .bindTooltip(`Player ${player.id.slice(0, 6)} · LIVE TRAIL`).addTo(this.liveTrailLayer);
+      const head = points.at(-1);
+      if (head) L.circleMarker(head, { radius: 6, color: '#101b16', weight: 2, fillColor: color, fillOpacity: 1 })
+        .bindTooltip(`Player ${player.id.slice(0, 6)}`).addTo(this.liveTrailLayer);
+    }
+  }
+
   private renderTerritories(): void {
     this.territoryLayer.clearLayers();
     for (const territory of this.territoryById.values()) {
       if (territory.path.length < 4) continue;
       const isMine = territory.ownerId === 'local' || territory.ownerId === this.currentUserId;
-      const hue = isMine ? 82 : Number.parseInt(territory.ownerId.slice(0, 6).replace(/[^0-9a-f]/gi, '0').padEnd(6, '0'), 16) % 360;
+      const hue = isMine ? 82 : playerHue(territory.ownerId);
       L.polygon(territory.path.map(([lat, lng]) => [lat, lng] as L.LatLngTuple), {
         color: `hsl(${hue} 75% 58%)`, weight: 2, fillColor: `hsl(${hue} 78% 52%)`, fillOpacity: 0.48,
       }).bindTooltip(`${Math.round(territory.areaM2).toLocaleString()} m² · ${isMine ? 'You' : 'Territory'}`).addTo(this.territoryLayer);
     }
+  }
+
+  destroy(): void {
+    window.clearInterval(this.liveTrailRefresh);
+    this.map.remove();
   }
 
   fit(points: Position[]): void {

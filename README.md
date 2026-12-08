@@ -1,6 +1,6 @@
 # LOOP WARS
 
-A playable, mobile-first GPS territory game inspired by Paper.io. GPS starts automatically. Leave your colored territory to draw a trail, then return to any of your land to claim the enclosed area. The app uses Leaflet/OpenStreetMap for the live map, browser geolocation for tracking, Turf for polygon area, localStorage for offline persistence, and Firebase Authentication/Firestore for shared territories.
+A playable, mobile-first GPS territory game inspired by Paper.io. GPS starts automatically. Leave your colored territory to draw a trail, then return to any of your land to claim the enclosed area. The app uses Leaflet/OpenStreetMap for the live map, browser geolocation for tracking, Turf for polygon area, localStorage for offline persistence, and Firebase Authentication/Firestore for shared territories and live trails.
 
 ## Run locally
 
@@ -18,9 +18,9 @@ Location APIs require a secure context. `localhost` is allowed; a deployed site 
 3. In Authentication → Settings → Authorized domains, include the GitHub Pages host (`lifeskills-hub.github.io`) and your local development host.
 4. Create a Cloud Firestore database.
 5. Publish the included `firestore.rules` to Firestore Rules (Firebase Console → Firestore Database → Rules). The rules include the per-player active-trail save at `players/{uid}`. Or install the Firebase CLI, run `firebase init firestore` after selecting your project, and deploy with `firebase deploy --only firestore:rules`.
-5. Rebuild/redeploy after changing `.env.local`; Vite embeds `VITE_` values into the browser bundle.
+6. Rebuild/redeploy after changing `.env.local`; Vite embeds `VITE_` values into the browser bundle.
 
-Without the config, Firebase is not contacted and the UI stays in local-only mode. Cloud territory reads are public so every player can see captured polygons. Writes require an authenticated anonymous player and are owner-scoped by rules. Configure Firebase App Check and quotas before a public launch.
+Without the config, Firebase is not contacted and the UI stays in local-only mode. Cloud territories and current open trails are visible to every authenticated player (including anonymous game accounts). The app shares precise GPS coordinates along an active trail so other players can see it live; the trail disappears from other players' maps after two minutes without updates or once it closes. Personal trail restore remains stored separately at `players/{uid}` and readable only by its owner. Writes require an authenticated player and are owner-scoped by rules. Configure Firebase App Check and quotas before a public launch.
 
 ## GitHub Pages deployment
 
@@ -38,7 +38,7 @@ Vite is configured with relative asset paths (`base: './'`) to support both proj
 - The trail only appears after you leave your colored land. It closes when an accepted GPS fix returns to any of your territory, not necessarily the starting point.
 - A trail must have at least four GPS points and enclose at least 25 m² to capture. Self-crossing GPS trails are split into valid filled regions. Accepted fixes must have accuracy of 50 m or better; the return-to-land check allows a small tolerance based on GPS accuracy.
 - After a capture, GPS stays active. A new trail begins automatically when you leave your expanded territory.
-- Captured territory and the active trail are saved in the browser and synced to Firestore. Google sign-in links the current anonymous player so that territory ownership and the active trail survive a refresh, browser close, or switch to another device. Use the same Google account on every device. Other players' territories are visible in different colors. Live opponent trails, trail cutting, and territory stealing are not implemented yet.
+- Captured territory and the active trail are saved in the browser and synced to Firestore. Google sign-in links the current anonymous player so that territory ownership and the active trail survive a refresh, browser close, or switch to another device. Use the same Google account on every device. Other players' territories and active trails are visible in stable player colors. Trail cutting and territory stealing are not implemented yet.
 
 ## Verification
 
@@ -46,7 +46,7 @@ Vite is configured with relative asset paths (`base: './'`) to support both proj
 
 ## Phase 2
 
-- Live multiplayer trail presence, trail cutting, and territory stealing.
+- Trail cutting and territory stealing.
 - Server-authoritative capture verification and anti-spoofing (Cloud Functions or another trusted backend); current clients submit GPS paths and can fabricate them.
 - Reliable conflict resolution for overlapping captures, territory ownership changes, and leaderboard/stat aggregation.
 - Background GPS tracking while the browser is suspended, offline map tiles, and battery tuning.

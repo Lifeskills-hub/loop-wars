@@ -32,11 +32,17 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow create, update: if request.auth != null
         && request.auth.uid == playerId
-        && request.resource.data.keys().hasOnly(['trail', 'trailActive', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['trail', 'trailActive', 'position', 'updatedAt'])
         && request.resource.data.trail is list
         && request.resource.data.trail.size() <= 5000
         && request.resource.data.trailActive is bool
         && (!request.resource.data.trailActive || request.resource.data.trail.size() >= 2)
+        && (request.resource.data.position == null || (
+          request.resource.data.position is list
+          && request.resource.data.position.size() == 2
+          && request.resource.data.position[0] is number
+          && request.resource.data.position[1] is number
+        ))
         && request.resource.data.updatedAt is number;
     }
   }

@@ -113,7 +113,7 @@ function persistProgress(syncCloud = false): void {
   saveGame(save);
   window.clearTimeout(cloudSaveTimer);
   cloudSaveTimer = window.setTimeout(() => {
-    void import('./firebase').then(({ savePlayerState }) => savePlayerState({ activeTrail: save.activeTrail, trailActive: save.trailActive }))
+    void import('./firebase').then(({ savePlayerState }) => savePlayerState({ activeTrail: save.activeTrail, trailActive: save.trailActive, position: lastPosition }))
       .catch(() => { /* Local save remains available when cloud sync is offline. */ });
   }, syncCloud ? 0 : 4000);
 }
@@ -262,7 +262,7 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
     const login = $<HTMLButtonElement>('google-login');
     login.disabled = false;
     const googleIdentity = user.providerData.find((provider) => provider.providerId === 'google.com');
-    const googleConnected = !user.isAnonymous || Boolean(googleIdentity);
+    const googleConnected = Boolean(googleIdentity) || (!user.isAnonymous && Boolean(user.email));
     login.replaceChildren();
     if (!googleConnected) {
       login.textContent = 'CONNECT GOOGLE';

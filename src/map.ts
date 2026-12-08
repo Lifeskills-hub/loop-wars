@@ -95,15 +95,17 @@ export class GameMap {
     this.liveTrailLayer.clearLayers();
     const now = Date.now();
     for (const player of this.livePlayers.values()) {
-      if (now - player.updatedAt > 120000 || player.trail.length < 2) continue;
+      if (now - player.updatedAt > 120000) continue;
       const color = `hsl(${playerHue(player.id)} 82% 52%)`;
-      const points = player.trail.map(([lat, lng]) => [lat, lng] as L.LatLngTuple);
-      L.polyline(points, { color: '#101b16', weight: 10, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(this.liveTrailLayer);
-      L.polyline(points, { color, weight: 5, opacity: 0.95, lineCap: 'round', lineJoin: 'round', interactive: false })
-        .bindTooltip(`Player ${player.id.slice(0, 6)} · LIVE TRAIL`).addTo(this.liveTrailLayer);
-      const head = points.at(-1);
-      if (head) L.circleMarker(head, { radius: 6, color: '#101b16', weight: 2, fillColor: color, fillOpacity: 1 })
-        .bindTooltip(`Player ${player.id.slice(0, 6)}`).addTo(this.liveTrailLayer);
+      const playerLabel = `Player ${player.id.slice(0, 6)}`;
+      if (player.trail.length >= 2) {
+        const points = player.trail.map(([lat, lng]) => [lat, lng] as L.LatLngTuple);
+        L.polyline(points, { color: '#101b16', weight: 10, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(this.liveTrailLayer);
+        L.polyline(points, { color, weight: 5, opacity: 0.95, lineCap: 'round', lineJoin: 'round', interactive: false })
+          .bindTooltip(`${playerLabel} · LIVE TRAIL`).addTo(this.liveTrailLayer);
+      }
+      if (player.position) L.circleMarker(player.position, { radius: 7, color: '#101b16', weight: 2, fillColor: color, fillOpacity: 1 })
+        .bindTooltip(playerLabel).addTo(this.liveTrailLayer);
     }
   }
 

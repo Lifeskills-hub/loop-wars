@@ -5,6 +5,7 @@ import {
   getRedirectResult,
   GoogleAuthProvider,
   linkWithRedirect,
+  onIdTokenChanged,
   onAuthStateChanged,
   setPersistence,
   signInAnonymously,
@@ -13,7 +14,7 @@ import {
   type Auth,
   type User,
 } from 'firebase/auth';
-import { collection, doc, getFirestore, onSnapshot, orderBy, query, setDoc, where, type Firestore } from 'firebase/firestore';
+import { collection, doc, getFirestore, onSnapshot, orderBy, query, setDoc, type Firestore } from 'firebase/firestore';
 import type { Position, Territory } from './types';
 
 const config = {
@@ -88,11 +89,13 @@ export async function signInWithGoogle(): Promise<void> {
 export interface CloudPlayerState {
   activeTrail: Position[];
   trailActive: boolean;
+  position?: Position;
 }
 
 export interface LivePlayerTrail {
   id: string;
   trail: [number, number][];
+  position: [number, number] | null;
   updatedAt: number;
 }
 
@@ -118,7 +121,7 @@ export async function startTerritorySync(
         ? { activeTrail: data.activeTrail as Position[], trailActive: data.trailActive === true }
         : null);
     }, (error) => onStatus(`Cloud save paused · ${error.message}`));
-    const livePlayerQuery = query(collection(db, 'livePlayers'), where('trailActive', '==', true));
+    const livePlayerQuery = query(collection(db, 'livePlayers'));
     const stopLivePlayers = onSnapshot(livePlayerQuery, (snapshot) => {
       const players = snapshot.docs.flatMap((item) => {
         const data = item.data();
@@ -126,11 +129,15 @@ export async function startTerritorySync(
         const trail = data.trail.filter((point): point is [number, number] => Array.isArray(point)
           && point.length === 2 && typeof point[0] === 'number' && typeof point[1] === 'number'
           && Number.isFinite(point[0]) && Number.isFinite(point[1]));
-        return [{ id: item.id, trail, updatedAt: data.updatedAt }];
+        const position = Array.isArray(data.position) && data.position.length === 2
+          && typeof data.position[0] === 'number' && typeof data.position[1] === 'number'
+          && Number.isFinite(data.position[0]) && Number.isFinite(data.position[1])
+          ? data.position as [number, number] : null;
+        return [{ id: item.id, trail, position, updatedAt: data.updatedAt }];
       });
       onLivePlayers(players, auth!.currentUser?.uid ?? user.uid);
     }, (error) => onStatus(`Live player sync paused · ${error.message}`));
-    const stopAuth = onAuthStateChanged(auth, (currentUser) => { if (currentUser) onAccount(currentUser); });
+    const stopAuth = onIdTokenChanged(auth, (currentUser) => { if (currentUser) onAccount(currentUser); });
     return () => { stopTerritories(); stopPlayer(); stopLivePlayers(); stopAuth(); };
   } catch (error) {
     onStatus(`Offline mode · ${error instanceof Error ? error.message : 'Firebase unavailable'}`);
@@ -151,6 +158,7 @@ export async function savePlayerState(state: CloudPlayerState): Promise<void> {
     setDoc(doc(db, 'livePlayers', user.uid), {
       trail: state.trailActive ? state.activeTrail.map(({ lat, lng }) => [lat, lng]) : [],
       trailActive: state.trailActive,
+      position: state.position ? [state.position.lat, state.position.lng] : null,
       updatedAt: timestamp,
     }),
   ]);

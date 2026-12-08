@@ -342,7 +342,9 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
     startGpsAfterRestore();
   }, (players, userId) => {
     const onlinePlayers = gameMap.setLivePlayers(players, userId);
-    ui.players.textContent = `${onlinePlayers} PLAYER${onlinePlayers === 1 ? '' : 'S'} ONLINE`;
+    ui.players.textContent = onlinePlayers === 0
+      ? 'NO OTHER PLAYERS ONLINE'
+      : `${onlinePlayers} OTHER PLAYER${onlinePlayers === 1 ? '' : 'S'} ONLINE`;
   })).then(() => { /* Firestore snapshots bootstrap GPS before tracking begins. */ })
     .catch(() => { ui.cloud.textContent = 'Local save ready'; tracker.start(); });
 } else {

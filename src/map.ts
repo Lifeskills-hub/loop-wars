@@ -22,6 +22,7 @@ export class GameMap {
   private playerColor = '#bafa65';
   private territoryLayer = L.layerGroup();
   private liveTrailLayer = L.layerGroup();
+  private remotePlayerPane = 'remotePlayerPane';
   private territoryById = new Map<string, Territory>();
   private livePlayers = new Map<string, LivePlayerTrail>();
   private currentUserId?: string;
@@ -34,6 +35,10 @@ export class GameMap {
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(this.map);
+    // A second account tested at the same physical location can share the exact
+    // same coordinates as the local marker. Keep remote markers above it so they
+    // remain visible instead of being hidden by Leaflet's default marker pane.
+    this.map.createPane(this.remotePlayerPane).style.zIndex = '650';
     this.territoryLayer.addTo(this.map);
     this.liveTrailLayer.addTo(this.map);
   }
@@ -95,7 +100,8 @@ export class GameMap {
     this.currentUserId = currentUserId;
     this.livePlayers = new Map(players.filter((player) => player.id !== currentUserId).map((player) => [player.id, player]));
     this.renderLiveTrails();
-    return players.filter((player) => player.position && Date.now() - player.updatedAt <= 120000).length;
+    return players.filter((player) => player.id !== currentUserId
+      && player.position && Date.now() - player.updatedAt <= 120000).length;
   }
 
   private renderLiveTrails(): void {
@@ -111,20 +117,33 @@ export class GameMap {
         L.polyline(points, { color, weight: 5, opacity: 0.95, lineCap: 'round', lineJoin: 'round', interactive: false })
           .bindTooltip(`${playerLabel} · LIVE TRAIL`).addTo(this.liveTrailLayer);
       }
-      if (player.position) L.circleMarker(player.position, { radius: 7, color: '#101b16', weight: 2, fillColor: color, fillOpacity: 1 })
-        .bindTooltip(playerLabel).addTo(this.liveTrailLayer);
+      if (player.position) L.circleMarker(player.position, {
+        pane: this.remotePlayerPane,
+        radius: 10,
+        color: '#f4fff7',
+        weight: 3,
+        fillColor: color,
+        fillOpacity: 1,
+      }).bindTooltip(`${playerLabel} · LIVE`, { direction: 'top', offset: [0, -7] }).addTo(this.liveTrailLayer);
     }
   }
 
   private renderTerritories(): void {
     this.territoryLayer.clearLayers();
-    for (const territory of this.territoryById.values()) {
+    // Draw the local player's land first so remote owners' borders stay visible
+    // when two accounts capture the same starter area from one device.
+    const territories = [...this.territoryById.values()].sort((a, b) => {
+      const aIsMine = a.ownerId === 'local' || a.ownerId === this.currentUserId;
+      const bIsMine = b.ownerId === 'local' || b.ownerId === this.currentUserId;
+      return Number(aIsMine) - Number(bIsMine) || a.capturedAt - b.capturedAt;
+    });
+    for (const territory of territories) {
       if (territory.path.length < 4) continue;
       const isMine = territory.ownerId === 'local' || territory.ownerId === this.currentUserId;
       const ownerId = territory.ownerId === 'local' ? this.currentUserId ?? 'local' : territory.ownerId;
       const hue = playerHue(ownerId);
       L.polygon(territory.path.map(([lat, lng]) => [lat, lng] as L.LatLngTuple), {
-        color: `hsl(${hue} 82% 48%)`, weight: 2, fillColor: `hsl(${hue} 82% 52%)`, fillOpacity: 0.56,
+        color: `hsl(${hue} 82% 42%)`, weight: isMine ? 2 : 3.5, fillColor: `hsl(${hue} 82% 52%)`, fillOpacity: isMine ? 0.42 : 0.32,
       }).bindTooltip(`${Math.round(territory.areaM2).toLocaleString()} m² · ${isMine ? 'You' : 'Territory'}`).addTo(this.territoryLayer);
     }
   }

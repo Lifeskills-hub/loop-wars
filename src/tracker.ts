@@ -23,9 +23,10 @@ export class GpsTracker {
         return;
       }
       const previous = this.positions.at(-1);
-      if (previous && distanceMeters(previous, position) < GAME.minPointDistanceM) return;
-      this.positions.push(position);
-      if (this.positions.length > GAME.maxSavedPoints) this.positions.shift();
+      if (!previous || distanceMeters(previous, position) >= GAME.minPointDistanceM) {
+        this.positions.push(position);
+        if (this.positions.length > GAME.maxSavedPoints) this.positions.shift();
+      }
       this.onPosition(position, this.path);
       this.onStatus('tracking', `GPS locked · ±${Math.round(position.accuracy)} m`);
     }, (error) => {
@@ -35,7 +36,6 @@ export class GpsTracker {
     }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
   }
 
-  reanchor(position: Position): void { this.positions = [position]; }
   clearPath(): void { this.positions = []; }
 
   stop(): Position[] {

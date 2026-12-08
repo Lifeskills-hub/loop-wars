@@ -12,8 +12,9 @@ export class GameMap {
   private routeHead?: L.CircleMarker;
   private territoryLayer = L.layerGroup();
   private territoryById = new Map<string, Territory>();
+  private currentUserId?: string;
 
-  constructor(element: HTMLElement, onMapClick: (position: Position) => void) {
+  constructor(element: HTMLElement) {
     this.map = L.map(element, { zoomControl: false, preferCanvas: true }).setView(GAME.defaultCenter, GAME.defaultZoom);
     L.control.zoom({ position: 'bottomright' }).addTo(this.map);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -21,7 +22,6 @@ export class GameMap {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
     }).addTo(this.map);
     this.territoryLayer.addTo(this.map);
-    this.map.on('click', (event: L.LeafletMouseEvent) => onMapClick({ lat: event.latlng.lat, lng: event.latlng.lng, accuracy: 0, timestamp: Date.now() }));
   }
 
   locate(): void {
@@ -67,10 +67,16 @@ export class GameMap {
     this.renderTerritories();
   }
 
+  setCurrentUser(userId: string): void {
+    this.currentUserId = userId;
+    this.renderTerritories();
+  }
+
   private renderTerritories(): void {
     this.territoryLayer.clearLayers();
     for (const territory of this.territoryById.values()) {
-      const hue = Number.parseInt(territory.ownerId.slice(0, 6).replace(/[^0-9a-f]/gi, '0').padEnd(6, '0'), 16) % 360;
+      const isMine = territory.ownerId === 'local' || territory.ownerId === this.currentUserId;
+      const hue = isMine ? 82 : Number.parseInt(territory.ownerId.slice(0, 6).replace(/[^0-9a-f]/gi, '0').padEnd(6, '0'), 16) % 360;
       L.polygon(territory.path.map(([lat, lng]) => [lat, lng] as L.LatLngTuple), {
         color: `hsl(${hue} 75% 58%)`, weight: 2, fillColor: `hsl(${hue} 78% 52%)`, fillOpacity: 0.48,
       }).bindTooltip(`${Math.round(territory.areaM2).toLocaleString()} m² · ${territory.ownerId === 'local' ? 'You' : 'Territory'}`).addTo(this.territoryLayer);

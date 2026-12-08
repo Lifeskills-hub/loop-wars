@@ -1,7 +1,8 @@
 import { GAME } from './config';
-import { distanceMeters, formatArea, polygonAreaM2 } from './geo';
+import { distanceMeters, formatArea } from './geo';
 import { GameMap } from './map';
 import { loadSave, saveGame } from './storage';
+import { createSpawnTerritory, createTrailTerritory, findTerritoryExitPoint, isInsideAnyTerritory } from './territory';
 import { GpsTracker } from './tracker';
 import type { GameSave, Position, Territory } from './types';
 import './style.css';
@@ -12,9 +13,9 @@ root.innerHTML = `
     <header class="topbar"><a class="brand" href="#" aria-label="Loop Wars home"><span class="brand-mark">◎</span> LOOP<span class="brand-light">WARS</span></a><div class="cloud-pill"><span class="status-dot"></span><span id="cloud-status">Local save ready</span></div><button class="icon-button locate-button" id="locate" aria-label="Find my location" title="Find my location">⌖</button></header>
     <section class="game-layout" aria-label="Territory map and game controls">
       <section class="map-wrap"><div id="map" aria-label="Live territory map"></div><div class="map-chip"><span class="live-dot"></span><span id="gps-label">MAP READY</span></div><div class="map-legend"><i></i> YOUR TERRITORY <i class="legend-route"></i> YOUR ROUTE</div><button class="mobile-start" id="mobile-start">START A LOOP <span>↗</span></button></section>
-      <aside class="panel"><div class="eyebrow">CLAIM THE GROUND YOU WALK</div><h1>Every block<br/>is <em>up for grabs.</em></h1><p class="intro">Walk a loop. Close it where you started. Everything inside becomes yours.</p>
+      <aside class="panel"><div class="eyebrow">CLAIM THE GROUND YOU WALK</div><h1>Every block<br/>is <em>up for grabs.</em></h1><p class="intro">Leave your colored land to draw a trail. Return to any of your territory to claim everything inside.</p>
         <div class="stats-grid"><div class="stat-card"><span class="stat-label">GROUND CLAIMED</span><strong id="area-stat">0 <small>m²</small></strong></div><div class="stat-card"><span class="stat-label">LOOPS CLOSED</span><strong id="loop-stat">0</strong></div></div>
-        <div class="session-card"><div class="session-head"><span class="stat-label">CURRENT WALK</span><span class="recording" id="recording"><i></i> READY</span></div><div class="session-stats"><div><small>DISTANCE</small><strong id="distance-stat">0 m</strong></div><div><small>TRACK POINTS</small><strong id="points-stat">0</strong></div></div><div class="progress-track"><div id="progress" class="progress-fill"></div></div><p id="hint" class="hint">GPS starts automatically. Walk a loop and return near your start to claim it.</p></div>
+        <div class="session-card"><div class="session-head"><span class="stat-label">CURRENT TRAIL</span><span class="recording" id="recording"><i></i> CONNECTING</span></div><div class="session-stats"><div><small>TRAIL DISTANCE</small><strong id="distance-stat">0 m</strong></div><div><small>TRAIL POINTS</small><strong id="points-stat">0</strong></div></div><div class="progress-track"><div id="progress" class="progress-fill"></div></div><p id="hint" class="hint">GPS starts automatically. Leave your territory to open a trail.</p></div>
         <button class="start-button" id="start"><span class="play">▶</span><span id="start-label">CONNECTING GPS…</span><span class="button-arrow">↗</span></button>
         <div class="microcopy"><span class="gps-icon">⌖</span> Allow location access when your browser asks.</div>
         <div class="panel-footer"><button id="reset" class="text-button">Reset my local game</button><span id="save-label">SAVED ON THIS DEVICE</span></div>
@@ -34,27 +35,50 @@ const ui = {
 let save: GameSave = loadSave();
 let path: Position[] = [];
 let toastTimer = 0;
-let tooSmallLoop = false;
-const gameMap = new GameMap($('map'), (position) => {
+let trailActive = false;
+let spawnGrantedThisSession = false;
+let lastPosition: Position | undefined;
+let mapCenteredOnFix = false;
+const gameMap = new GameMap($('map'));
+const tracker = new GpsTracker((position) => {
   gameMap.setUser(position);
-  gameMap.map.setView([position.lat, position.lng], 17);
-  if (path.length === 0) showToast('Map centered. Enable GPS to start your loop.');
-});
-const tracker = new GpsTracker((position, newPath) => {
-  path = newPath;
-  gameMap.setUser(position);
-  gameMap.setRoute(path);
-  if (path.length === 1) gameMap.fit(path);
-  updateSession();
-  tryCapture(position);
+  if (!mapCenteredOnFix) { gameMap.fit([position]); mapCenteredOnFix = true; }
+  if (!spawnGrantedThisSession) {
+    if (!isInsideAnyTerritory(position, save.territories)) grantSpawnTerritory(position);
+    spawnGrantedThisSession = true;
+  }
+
+  if (trailActive) {
+    const returnedToLand = isInsideAnyTerritory(position, save.territories);
+    const previousTrailPoint = path.at(-1);
+    if (!previousTrailPoint || returnedToLand || distanceMeters(previousTrailPoint, position) >= GAME.minPointDistanceM) path.push(position);
+    gameMap.setRoute(path);
+    updateSession();
+    if (returnedToLand) tryCaptureTrail();
+  } else if (!isInsideAnyTerritory(position, save.territories)) {
+    trailActive = true;
+    const boundary = lastPosition && isInsideAnyTerritory(lastPosition, save.territories)
+      ? findTerritoryExitPoint(lastPosition, position, save.territories)
+      : position;
+    path = distanceMeters(boundary, position) > 0.5 ? [boundary, position] : [position];
+    gameMap.setRoute(path);
+    updateSession();
+    showToast('Trail open · return to any of your colored land to capture it.');
+  } else {
+    path = [];
+    gameMap.clearRoute();
+    updateSession();
+  }
+  lastPosition = position;
 }, (status, message) => {
   ui.gps.textContent = status === 'tracking' ? 'GPS ACTIVE' : status.toUpperCase();
   ui.recording.classList.toggle('is-live', status === 'tracking');
-  ui.recording.innerHTML = status === 'tracking' ? '<i></i> RECORDING' : '<i></i> READY';
-  ui.hint.textContent = tooSmallLoop
-    ? `Loop is too small so far. Keep walking to make the captured area at least ${GAME.minAreaM2} m².`
-    : message ?? `GPS starts automatically. Return within ${GAME.closeRadiusM} m of your start to capture.`;
-  const actionLabel = status === 'tracking' ? 'PAUSE GPS' : status === 'error' || status === 'unsupported' ? 'RETRY GPS' : tracker.path.length ? 'RESUME GPS' : 'START GPS';
+  ui.recording.innerHTML = status === 'tracking' ? trailActive ? '<i></i> TRAIL OPEN' : '<i></i> IN YOUR LAND' : '<i></i> PAUSED';
+  const waitingForFix = message?.startsWith('GPS accuracy') || message === 'Waiting for a GPS fix…';
+  ui.hint.textContent = status === 'tracking'
+    ? waitingForFix ? message! : trailActive ? 'Trail open · return to any of your territory to close it and claim the area.' : 'You are safe in your land. Walk outside its border to draw a trail.'
+    : message ?? 'GPS starts automatically. Allow location access to play.';
+  const actionLabel = status === 'tracking' ? 'PAUSE GPS' : status === 'error' || status === 'unsupported' ? 'RETRY GPS' : path.length ? 'RESUME GPS' : 'START GPS';
   ui.startLabel.textContent = actionLabel;
   ui.start.classList.toggle('is-stop', status === 'tracking');
   ui.mobileStart.textContent = `${actionLabel}${status === 'tracking' ? '' : ' ↗'}`;
@@ -69,10 +93,7 @@ function updateSession(): void {
   const distance = path.slice(1).reduce((sum, p, index) => sum + distanceMeters(path[index]!, p), 0);
   ui.distance.textContent = distance >= 1000 ? `${(distance / 1000).toFixed(2)} km` : `${Math.round(distance)} m`;
   ui.points.textContent = String(path.length);
-  const proximity = path.length >= 4 && distance >= GAME.minLoopDistanceM
-    ? Math.max(0, 1 - distanceMeters(path[0]!, path.at(-1)!) / GAME.closeRadiusM)
-    : 0;
-  ui.progress.style.width = `${Math.round(proximity * 100)}%`;
+  ui.progress.style.width = `${Math.min(100, Math.round((distance / GAME.minLoopDistanceM) * 100))}%`;
 }
 
 function showToast(message: string): void {
@@ -84,8 +105,7 @@ function showToast(message: string): void {
 
 function endWalk(clear = false): void {
   tracker.stop();
-  if (clear) { path = []; tracker.clearPath(); }
-  tooSmallLoop = false;
+  if (clear) { path = []; trailActive = false; lastPosition = undefined; tracker.clearPath(); }
   updateSession();
   ui.startLabel.textContent = path.length ? 'RESUME GPS' : 'START GPS';
   ui.start.classList.remove('is-stop');
@@ -93,43 +113,52 @@ function endWalk(clear = false): void {
   ui.recording.innerHTML = '<i></i> READY';
   ui.gps.textContent = 'MAP READY';
   ui.mobileStart.textContent = path.length ? 'RESUME GPS ↗' : 'START GPS ↗';
-  gameMap.clearRoute();
-  if (!clear && path.length > 1) gameMap.setRoute(path);
+  if (!trailActive || clear) gameMap.clearRoute();
+  else gameMap.setRoute(path);
 }
 
-function tryCapture(current: Position): void {
-  if (path.length < 4) return;
-  const walkedMeters = path.slice(1).reduce((sum, point, index) => sum + distanceMeters(path[index]!, point), 0);
-  if (walkedMeters < GAME.minLoopDistanceM) return;
-  const start = path[0]!;
-  if (distanceMeters(start, current) > GAME.closeRadiusM) { tooSmallLoop = false; return; }
-  const closedPath = [...path, { ...start, timestamp: current.timestamp }];
-  const areaM2 = polygonAreaM2(closedPath);
-  if (!Number.isFinite(areaM2) || areaM2 < GAME.minAreaM2) {
-    tooSmallLoop = true;
-    ui.hint.textContent = `Loop is too small so far. Keep walking to make the captured area at least ${GAME.minAreaM2} m².`;
-    return;
-  }
-  tooSmallLoop = false;
-  if (areaM2 > GAME.maxAreaM2) {
-    showToast('That loop is too large to claim in one go.');
-    endWalk(true);
-    return;
-  }
-  const pathPoints = closedPath.map((p) => [p.lat, p.lng] as [number, number]);
-  const territory: Territory = { id: `${Date.now()}-${crypto.randomUUID()}`, ownerId: 'local', areaM2, path: pathPoints, capturedAt: Date.now() };
+function grantSpawnTerritory(position: Position): void {
+  const territory = createSpawnTerritory(position);
   save.territories.push(territory);
-  save.totalAreaM2 += areaM2;
+  save.totalAreaM2 += territory.areaM2;
+  saveGame(save);
+  gameMap.upsertTerritory(territory);
+  renderStats();
+  ui.save.textContent = 'SAVED ON THIS DEVICE';
+  showToast('Home turf established · walk beyond its edge to open a trail.');
+  void publish(territory);
+}
+
+function finishTrail(): void {
+  path = [];
+  trailActive = false;
+  gameMap.clearRoute();
+  updateSession();
+}
+
+function tryCaptureTrail(): void {
+  if (path.length < 4) { finishTrail(); showToast('Trail closed too soon. Walk farther outside your land first.'); return; }
+  const walkedMeters = path.slice(1).reduce((sum, point, index) => sum + distanceMeters(path[index]!, point), 0);
+  const territory = createTrailTerritory(path);
+  if (walkedMeters < GAME.minLoopDistanceM || !Number.isFinite(territory.areaM2) || territory.areaM2 < GAME.minAreaM2) {
+    finishTrail();
+    showToast(`Trail closed without a capture · walk farther and enclose at least ${GAME.minAreaM2} m².`);
+    return;
+  }
+  if (territory.areaM2 > GAME.maxAreaM2) {
+    finishTrail();
+    showToast('That trail encloses too much land to claim in one go.');
+    return;
+  }
+  save.territories.push(territory);
+  save.totalAreaM2 += territory.areaM2;
   save.loops += 1;
   saveGame(save);
   gameMap.upsertTerritory(territory);
   renderStats();
   ui.save.textContent = 'SAVED ON THIS DEVICE';
-  showToast(`Ground captured · ${formatArea(areaM2)} added. GPS is ready for another loop.`);
-  tracker.reanchor(current);
-  path = [current];
-  gameMap.setRoute(path);
-  updateSession();
+  showToast(`Ground captured · ${formatArea(territory.areaM2)} added. Leave your land to draw again.`);
+  finishTrail();
   void publish(territory);
 }
 
@@ -145,7 +174,7 @@ async function publish(territory: Territory): Promise<void> {
 
 ui.start.addEventListener('click', () => {
   if (tracker.status === 'tracking') endWalk();
-  else { path = tracker.path; if (path.length) gameMap.setRoute(path); updateSession(); tracker.start(); }
+  else { updateSession(); tracker.start(); }
 });
 ui.mobileStart.addEventListener('click', () => ui.start.click());
 $<HTMLButtonElement>('locate').addEventListener('click', () => gameMap.locate());
@@ -165,13 +194,19 @@ gameMap.setTerritories(save.territories);
 const firebaseEnv = import.meta.env;
 if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
   void import('./firebase').then(({ startTerritorySync, publishTerritory }) => startTerritorySync((cloudTerritories, userId) => {
+    gameMap.setCurrentUser(userId);
     gameMap.setTerritories(cloudTerritories);
     const owned = cloudTerritories.filter((t) => t.ownerId === userId);
     const known = new Set(save.territories.map((t) => t.id));
     for (const territory of owned) if (!known.has(territory.id)) save.territories.push(territory);
     const localOnly = save.territories.filter((t) => t.ownerId === 'local' && !cloudTerritories.some((cloud) => cloud.id === t.id));
     for (const territory of localOnly) void publishTerritory(territory).catch(() => {});
-    if (save.territories.length) { save.totalAreaM2 = save.territories.reduce((sum, t) => sum + t.areaM2, 0); save.loops = save.territories.length; saveGame(save); renderStats(); }
+    if (save.territories.length) {
+      save.totalAreaM2 = save.territories.reduce((sum, t) => sum + t.areaM2, 0);
+      save.loops = save.territories.filter((t) => !t.id.startsWith('spawn-')).length;
+      saveGame(save);
+      renderStats();
+    }
   }, (status) => { ui.cloud.textContent = status; })).catch(() => { ui.cloud.textContent = 'Local save ready'; });
 } else {
   ui.cloud.textContent = 'Local mode · Firebase not configured';

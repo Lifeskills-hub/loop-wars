@@ -1,6 +1,6 @@
 # LOOP WARS
 
-A playable, mobile-first GPS territory game. Walk outdoors, record a route, and return within 35 m of your starting point to capture the enclosed area. The app uses Leaflet/OpenStreetMap for the live map, browser geolocation for tracking, Turf for polygon area, localStorage for offline persistence, and Firebase Authentication/Firestore for optional shared territories.
+A playable, mobile-first GPS territory game inspired by Paper.io. GPS starts automatically. Leave your colored territory to draw a trail, then return to any of your land to claim the enclosed area. The app uses Leaflet/OpenStreetMap for the live map, browser geolocation for tracking, Turf for polygon area, localStorage for offline persistence, and Firebase Authentication/Firestore for shared territories.
 
 ## Run locally
 
@@ -31,19 +31,21 @@ Without the config, Firebase is not contacted and the UI stays in local-only mod
 
 Vite is configured with relative asset paths (`base: './'`) to support both project pages and user/organization pages. See the [Vite GitHub Pages deployment guide](https://vite.dev/guide/static-deploy).
 
-## How a loop is scored
+## Territory and trail rules
 
-- GPS tracking requests high-accuracy updates, rejects fixes less accurate than 50 m, and ignores points less than 4 m from the preceding point.
-- A loop closes when a new fix comes within 35 m of its first accepted point, with at least four recorded points and a non-trivial first/last segment.
-- Polygon area must be between 100 m² and 10 km². Territory paths are rendered as Leaflet polygons.
-- Local territories and stats survive reloads in this browser profile. Firebase adds anonymous identity and a shared live territory layer; local play does not depend on network access to Firebase.
+- If the current GPS position is outside your owned territory, the game grants a 10 m starter base for that session. You can also start from an existing base.
+- The trail only appears after you leave your colored land. It closes when an accepted GPS fix returns to any of your territory, not necessarily the starting point.
+- A trail must be at least 25 m long and enclose at least 100 m² to capture. Accepted fixes must have accuracy of 50 m or better; trail points are spaced at least 4 m apart, except the return-to-land point is always included.
+- After a capture, GPS stays active. A new trail begins automatically when you leave your expanded territory.
+- Territory paths are saved locally and synced to Firestore. Other players' territories are visible in different colors. Live opponent trails, trail cutting, and territory stealing are not implemented yet.
 
 ## Verification
 
-`npm run typecheck` checks TypeScript, and `npm run build` makes a production bundle. In this workspace, dependency installation was attempted but failed because `registry.npmjs.org` could not be resolved (DNS/network access unavailable), so TypeScript and production build checks could not run. Manual GPS capture, Firebase rules in a live project, and GitHub Pages deployment require a phone/browser, Firebase project, and GitHub repository respectively; they have not been exercised here.
+`npm run build` runs the TypeScript project build and creates the production bundle. The current build succeeds. GitHub Pages and Firebase connection were verified. Manual capture with a real GPS walk was not verified in this workspace; phone accuracy and a physical trail are needed for that check.
 
 ## Phase 2
 
+- Live multiplayer trail presence, trail cutting, and territory stealing.
 - Server-authoritative capture verification and anti-spoofing (Cloud Functions or another trusted backend); current clients submit GPS paths and can fabricate them.
 - Reliable conflict resolution for overlapping captures, territory ownership changes, and leaderboard/stat aggregation.
 - Account linking and recovery so anonymous progress can move between devices.

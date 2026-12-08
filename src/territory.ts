@@ -70,6 +70,48 @@ export function findTerritoryExitPoint(inside: Position, outside: Position, terr
   };
 }
 
+/** Return the polygon made when the newest GPS segment crosses this trail again. */
+export function findTrailSelfIntersection(path: Position[]): Position[] | null {
+  if (path.length < 4) return null;
+  const lastSegment = path.length - 2;
+  const a = path[lastSegment]!;
+  const b = path[lastSegment + 1]!;
+  const latScale = 111_320;
+  const lngScale = latScale * Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180);
+  const project = (point: Position): [number, number] => [point.lng * lngScale, point.lat * latScale];
+  const [ax, ay] = project(a);
+  const [bx, by] = project(b);
+  const rx = bx - ax;
+  const ry = by - ay;
+  const cross = (x1: number, y1: number, x2: number, y2: number): number => x1 * y2 - y1 * x2;
+  let earliestCrossing: { t: number; segment: number } | undefined;
+
+  for (let segment = 0; segment < lastSegment - 1; segment += 1) {
+    const previousA = path[segment]!;
+    const previousB = path[segment + 1]!;
+    const [cx, cy] = project(previousA);
+    const [dx, dy] = project(previousB);
+    const sx = dx - cx;
+    const sy = dy - cy;
+    const denominator = cross(rx, ry, sx, sy);
+    if (Math.abs(denominator) < 0.01) continue;
+    const qx = cx - ax;
+    const qy = cy - ay;
+    const t = cross(qx, qy, sx, sy) / denominator;
+    const u = cross(qx, qy, rx, ry) / denominator;
+    if (t <= 0 || t > 1 || u < 0 || u > 1) continue;
+    if (!earliestCrossing || t < earliestCrossing.t) earliestCrossing = { t, segment };
+  }
+  if (!earliestCrossing) return null;
+  const intersection: Position = {
+    lat: a.lat + (b.lat - a.lat) * earliestCrossing.t,
+    lng: a.lng + (b.lng - a.lng) * earliestCrossing.t,
+    accuracy: Math.max(a.accuracy, b.accuracy),
+    timestamp: b.timestamp,
+  };
+  return [intersection, ...path.slice(earliestCrossing.segment + 1, lastSegment + 1), intersection];
+}
+
 export function createSpawnTerritory(center: Position): Territory {
   const radius = GAME.spawnRadiusM;
   const latStep = (radius / EARTH_RADIUS_M) * (180 / Math.PI);

@@ -12,3 +12,13 @@
 .players-chip{position:absolute;z-index:500;top:18px;right:18px;padding:9px 11px;border:1px solid rgba(227,248,222,.15);border-radius:3px;background:rgba(12,23,22,.85);color:#a2b0a7;font:9px var(--mono);letter-spacing:.08em;backdrop-filter:blur(8px)}
 .territory-owner-icon{background:none;border:0;overflow:visible}.territory-owner-tag{display:inline-block;transform:translate(-50%,-50%);max-width:130px;padding:4px 7px;border:1px solid rgba(255,255,255,.9);border-radius:4px;background:color-mix(in srgb,var(--owner-color) 88%,#101b16);box-shadow:0 1px 7px #0008;color:#fff;font:700 10px/1.2 var(--mono);text-align:center;text-shadow:0 1px 2px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .map-legend{max-width:calc(100% - 34px);overflow-x:auto;scrollbar-width:none}.map-legend::-webkit-scrollbar{display:none}.legend-key,.legend-owner{display:flex;align-items:center;gap:5px;flex:0 0 auto;white-space:nowrap}.legend-key{color:#a2b0a7}.legend-owner{padding-left:8px;border-left:1px solid rgba(227,248,222,.18);color:#e5eee5}.map-legend .legend-land{width:9px;height:9px;background:#7d8b80;opacity:1;display:inline-block;flex:0 0 auto}.map-legend .legend-route{width:15px;height:3px;background:#7d8b80;margin:0;flex:0 0 auto}
+
+/* A light raster posterization gives OSM tiles a playful illustrated palette. */
+.map-filter-defs{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
+#map .leaflet-tile-pane{filter:saturate(1.28) contrast(1.04) url(#map-cartoon-filter)}
+.leaderboard{display:grid;grid-template-columns:minmax(180px,.55fr) minmax(0,1.45fr);gap:24px;align-items:start;margin:0 0 22px;padding:22px 26px;border:1px solid var(--line);border-radius:7px;background:linear-gradient(135deg,rgba(20,35,31,.9),rgba(15,27,25,.83))}
+.leaderboard h2{margin:7px 0 0;font-size:clamp(24px,3vw,34px);letter-spacing:-.05em}
+.leaderboard ol{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}
+.leaderboard-row{min-width:0;display:grid;grid-template-columns:24px 10px minmax(0,1fr) auto;gap:9px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:4px;background:rgba(10,22,20,.35);font:11px var(--mono)}
+.leaderboard-rank{color:var(--muted)}.leaderboard-swatch{width:9px;height:9px;border-radius:50%}.leaderboard-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#eaf1e8}.leaderboard-row strong{color:var(--lime);font-weight:500;white-space:nowrap}
+@media(max-width:760px){.leaderboard{grid-template-columns:1fr;gap:14px;padding:18px}.leaderboard ol{grid-template-columns:1fr}}

@@ -34,6 +34,7 @@ const ui = {
 let save: GameSave = loadSave();
 let path: Position[] = [];
 let toastTimer = 0;
+let tooSmallLoop = false;
 const gameMap = new GameMap($('map'), (position) => {
   gameMap.setUser(position);
   gameMap.map.setView([position.lat, position.lng], 17);
@@ -50,7 +51,9 @@ const tracker = new GpsTracker((position, newPath) => {
   ui.gps.textContent = status === 'tracking' ? 'GPS ACTIVE' : status.toUpperCase();
   ui.recording.classList.toggle('is-live', status === 'tracking');
   ui.recording.innerHTML = status === 'tracking' ? '<i></i> RECORDING' : '<i></i> READY';
-  ui.hint.textContent = message ?? 'Start walking, then return within 35 m of your start.';
+  ui.hint.textContent = tooSmallLoop
+    ? `Loop is too small so far. Keep walking to make the captured area at least ${GAME.minAreaM2} m².`
+    : message ?? `GPS starts automatically. Return within ${GAME.closeRadiusM} m of your start to capture.`;
   const actionLabel = status === 'tracking' ? 'PAUSE GPS' : status === 'error' || status === 'unsupported' ? 'RETRY GPS' : tracker.path.length ? 'RESUME GPS' : 'START GPS';
   ui.startLabel.textContent = actionLabel;
   ui.start.classList.toggle('is-stop', status === 'tracking');
@@ -82,6 +85,7 @@ function showToast(message: string): void {
 function endWalk(clear = false): void {
   tracker.stop();
   if (clear) { path = []; tracker.clearPath(); }
+  tooSmallLoop = false;
   updateSession();
   ui.startLabel.textContent = path.length ? 'RESUME GPS' : 'START GPS';
   ui.start.classList.remove('is-stop');
@@ -98,17 +102,15 @@ function tryCapture(current: Position): void {
   const walkedMeters = path.slice(1).reduce((sum, point, index) => sum + distanceMeters(path[index]!, point), 0);
   if (walkedMeters < GAME.minLoopDistanceM) return;
   const start = path[0]!;
-  if (distanceMeters(start, current) > GAME.closeRadiusM) return;
+  if (distanceMeters(start, current) > GAME.closeRadiusM) { tooSmallLoop = false; return; }
   const closedPath = [...path, { ...start, timestamp: current.timestamp }];
   const areaM2 = polygonAreaM2(closedPath);
   if (!Number.isFinite(areaM2) || areaM2 < GAME.minAreaM2) {
-    tracker.reanchor(current);
-    path = [current];
-    gameMap.setRoute(path);
-    updateSession();
-    showToast(`Loop was too small to claim. A new loop has started; aim for at least ${GAME.minAreaM2} m².`);
+    tooSmallLoop = true;
+    ui.hint.textContent = `Loop is too small so far. Keep walking to make the captured area at least ${GAME.minAreaM2} m².`;
     return;
   }
+  tooSmallLoop = false;
   if (areaM2 > GAME.maxAreaM2) {
     showToast('That loop is too large to claim in one go.');
     endWalk(true);

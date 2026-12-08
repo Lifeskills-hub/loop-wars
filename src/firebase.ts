@@ -41,18 +41,20 @@ async function connectOnce(): Promise<User | null> {
   db = getFirestore(app);
   await setPersistence(auth, browserLocalPersistence);
   // Resolves the Google account-link redirect after returning to the game.
+  let redirectUser: User | null = null;
   try {
-    await getRedirectResult(auth);
+    redirectUser = (await getRedirectResult(auth))?.user ?? null;
   } catch (error) {
     const code = (error as { code?: string }).code;
     const credential = GoogleAuthProvider.credentialFromError(error as FirebaseError);
     if (credential && (code === 'auth/credential-already-in-use' || code === 'auth/email-already-in-use')) {
       // If this Google identity already exists, sign into it; local game state is merged by the sync layer.
-      await signInWithCredential(auth, credential);
+      redirectUser = (await signInWithCredential(auth, credential)).user;
     } else {
       throw error;
     }
   }
+  if (redirectUser) return redirectUser;
   if (auth.currentUser) return auth.currentUser;
   return new Promise((resolve, reject) => {
     let unsubscribe = () => {};

@@ -261,24 +261,29 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
     gameMap.setCurrentUser(user.uid);
     const login = $<HTMLButtonElement>('google-login');
     login.disabled = false;
+    const googleIdentity = user.providerData.find((provider) => provider.providerId === 'google.com');
+    const googleConnected = !user.isAnonymous || Boolean(googleIdentity);
     login.replaceChildren();
-    if (user.isAnonymous) {
+    if (!googleConnected) {
       login.textContent = 'CONNECT GOOGLE';
     } else {
-      if (user.photoURL) {
+      const photoURL = user.photoURL || googleIdentity?.photoURL;
+      if (photoURL) {
         const avatar = document.createElement('img');
         avatar.className = 'account-avatar';
-        avatar.src = user.photoURL;
+        avatar.src = photoURL;
         avatar.alt = '';
         login.append(avatar);
       }
       const accountName = document.createElement('span');
       accountName.className = 'account-name';
-      accountName.textContent = user.displayName || user.email || 'GOOGLE ACCOUNT';
+      accountName.textContent = user.displayName || googleIdentity?.displayName || user.email || googleIdentity?.email || 'GOOGLE ACCOUNT';
       login.append(accountName);
     }
-    login.title = accountLabel(user);
-    login.classList.toggle('is-connected', !user.isAnonymous);
+    login.title = googleConnected
+      ? user.email || googleIdentity?.email || user.displayName || 'Google account connected'
+      : accountLabel(user);
+    login.classList.toggle('is-connected', googleConnected);
   }, (cloudState) => {
     if (cloudState && !(save.trailActive && save.activeTrail.length >= cloudState.activeTrail.length)) {
       path = cloudState.activeTrail;

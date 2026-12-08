@@ -40,6 +40,7 @@ let spawnGrantedThisSession = false;
 let lastPosition: Position | undefined;
 let mapCenteredOnFix = false;
 let cloudSaveTimer = 0;
+const publishingTerritoryIds = new Set<string>();
 const gameMap = new GameMap($('map'));
 if (trailActive) gameMap.setRoute(path);
 const isInOwnedLand = (position: Position): boolean => isInsideAnyTerritory(position, save.territories, Math.min(25, Math.max(8, position.accuracy * 0.75)));
@@ -213,12 +214,18 @@ function tryCaptureTrail(): void {
 }
 
 async function publish(territory: Territory): Promise<void> {
+  if (publishingTerritoryIds.has(territory.id)) return;
+  publishingTerritoryIds.add(territory.id);
   try {
     const { publishTerritory } = await import('./firebase');
     await publishTerritory(territory);
+    ui.cloud.textContent = 'Cloud connected · territory saved';
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Territory was saved locally.';
     ui.cloud.textContent = `Cloud sync unavailable · ${message}`;
+    showToast(`Territory is only on this device · ${message}`);
+  } finally {
+    publishingTerritoryIds.delete(territory.id);
   }
 }
 
@@ -270,25 +277,25 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
     gpsStarted = true;
     tracker.start();
   }, 5000);
-  void import('./firebase').then(({ startTerritorySync, publishTerritory, getPendingGoogleLinkUid, clearPendingGoogleLinkUid }) => startTerritorySync((cloudTerritories, userId) => {
+  void import('./firebase').then(({ startTerritorySync, getPendingGoogleLinkUid, clearPendingGoogleLinkUid }) => startTerritorySync((cloudTerritories, userId) => {
     gameMap.setCurrentUser(userId);
     gameMap.setTerritories(cloudTerritories);
     const owned = cloudTerritories.filter((t) => t.ownerId === userId);
     const known = new Set(save.territories.map((t) => t.id));
     for (const territory of owned) {
       if (!known.has(territory.id)) { save.territories.push(territory); known.add(territory.id); }
-      if (!territory.ownerName) void publishTerritory(territory).catch(() => {});
+      if (!territory.ownerName) void publish(territory);
     }
-    for (const territory of save.territories.filter((item) => item.ownerId === 'local')) {
+    for (const territory of save.territories.filter((item) => item.ownerId === 'local' || item.ownerId === userId)) {
       const cloudCopy = cloudTerritories.find((item) => item.id === territory.id);
-      if (!cloudCopy) void publishTerritory(territory).catch(() => {});
-      else if (cloudCopy.ownerId !== userId) {
+      if (!cloudCopy) void publish(territory);
+      else if (territory.ownerId === 'local' && cloudCopy.ownerId !== userId) {
         const migratedId = `${territory.id}-migrated-${userId}`;
         if (!known.has(migratedId)) {
           const migrated = { ...territory, id: migratedId };
           save.territories.push(migrated);
           gameMap.upsertTerritory(migrated);
-          void publishTerritory(migrated).catch(() => {});
+          void publish(migrated);
           known.add(migratedId);
         }
       }
@@ -311,7 +318,7 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
         save.loops = save.territories.filter((territory) => !territory.id.startsWith('spawn-')).length;
         saveGame(save);
         renderStats();
-        void Promise.all(pendingCopies.map((territory) => publishTerritory(territory)))
+        void Promise.all(pendingCopies.map((territory) => import('./firebase').then(({ publishTerritory }) => publishTerritory(territory))))
           .then(() => clearPendingGoogleLinkUid())
           .catch((error) => { ui.cloud.textContent = `Territory transfer paused · ${error instanceof Error ? error.message : 'retry after sign-in'}`; })
           .finally(() => { ownershipMigrationRunning = false; });

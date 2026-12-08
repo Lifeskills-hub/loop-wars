@@ -136,13 +136,9 @@ export class GameMap {
 
   private renderTerritories(): void {
     this.territoryLayer.clearLayers();
-    // Draw the local player's land first so remote owners' borders stay visible
-    // when two accounts capture the same starter area from one device.
-    const territories = [...this.territoryById.values()].sort((a, b) => {
-      const aIsMine = a.ownerId === 'local' || a.ownerId === this.currentUserId;
-      const bIsMine = b.ownerId === 'local' || b.ownerId === this.currentUserId;
-      return Number(aIsMine) - Number(bIsMine) || a.capturedAt - b.capturedAt;
-    });
+    // Captures layer in time order: the newest owner's fill draws on top, so
+    // a player can visually take over land without deleting the old record.
+    const territories = [...this.territoryById.values()].sort((a, b) => a.capturedAt - b.capturedAt || a.id.localeCompare(b.id));
     for (const territory of territories) {
       if (territory.path.length < 4) continue;
       const isMine = territory.ownerId === 'local' || territory.ownerId === this.currentUserId;

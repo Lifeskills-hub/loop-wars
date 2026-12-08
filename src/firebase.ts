@@ -211,7 +211,7 @@ export async function savePlayerState(state: CloudPlayerState): Promise<void> {
 
 export async function publishTerritory(territory: Territory): Promise<void> {
   const user = await connect();
-  if (!user || !db) return;
+  if (!user || !db) throw new Error('Firebase player account is not connected');
   await setDoc(doc(db, 'territories', territory.id), {
     ownerId: user.uid,
     ownerName: (user.displayName || user.email?.split('@')[0] || `Player ${user.uid.slice(0, 6)}`).slice(0, 40),

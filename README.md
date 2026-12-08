@@ -38,7 +38,8 @@ Vite is configured with relative asset paths (`base: './'`) to support both proj
 - The trail only appears after you leave your colored land. It closes when an accepted GPS fix returns to any of your territory, not necessarily the starting point.
 - A trail must have at least four GPS points and enclose at least 25 m² to capture. Self-crossing GPS trails are split into valid filled regions. Accepted fixes must have accuracy of 50 m or better; the return-to-land check allows a small tolerance based on GPS accuracy.
 - After a capture, GPS stays active. A new trail begins automatically when you leave your expanded territory.
-- Captured territory and the active trail are saved in the browser and synced to Firestore. Google sign-in links the current anonymous player so that territory ownership and the active trail survive a refresh, browser close, or switch to another device. Use the same Google account on every device. Other players' territories and active trails are visible in stable player colors. Trail cutting and territory stealing are not implemented yet.
+- Captured territory is stored as a permanent Firestore record and remains visible to signed-in players even when its owner is offline. Active trails and live positions expire from the map after two minutes without updates. Google sign-in links the current anonymous player so ownership survives refreshes and device changes; use the same Google account on each device.
+- Captures render in capture-time order. A newer capture paints over older territory it overlaps, so players can take over land without deleting its historical record. Ownership conflicts between simultaneous captures are not resolved by a trusted server yet.
 
 ## Verification
 
@@ -46,7 +47,7 @@ Vite is configured with relative asset paths (`base: './'`) to support both proj
 
 ## Phase 2
 
-- Trail cutting and territory stealing.
+- Trail cutting.
 - Server-authoritative capture verification and anti-spoofing (Cloud Functions or another trusted backend); current clients submit GPS paths and can fabricate them.
 - Reliable conflict resolution for overlapping captures, territory ownership changes, and leaderboard/stat aggregation.
 - Background GPS tracking while the browser is suspended, offline map tiles, and battery tuning.

@@ -9,6 +9,18 @@ const PLAYER_PALETTE = [
   '#577590', '#90BE6D', '#F9C74F', '#00A6D6', '#B5179E', '#8D5524',
 ];
 
+function ringContains(lat: number, lng: number, ring: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [latI, lngI] = ring[i]!;
+    const [latJ, lngJ] = ring[j]!;
+    const crosses = (latI > lat) !== (latJ > lat)
+      && lng < ((lngJ - lngI) * (lat - latI)) / (latJ - latI || Number.EPSILON) + lngI;
+    if (crosses) inside = !inside;
+  }
+  return inside;
+}
+
 export class GameMap {
   readonly map: L.Map;
   private userMarker?: L.CircleMarker;
@@ -148,24 +160,28 @@ export class GameMap {
     // Captures layer in time order: the newest owner's fill draws on top, so
     // a player can visually take over land without deleting the old record.
     const territories = [...this.territoryById.values()].sort((a, b) => a.capturedAt - b.capturedAt || a.id.localeCompare(b.id));
-    for (const territory of territories) {
+    for (const [index, territory] of territories.entries()) {
       if (territory.path.length < 4) continue;
       const isMine = territory.ownerId === 'local' || territory.ownerId === this.currentUserId;
       const ownerId = territory.ownerId === 'local' ? this.currentUserId ?? 'local' : territory.ownerId;
       const color = this.colorForPlayer(ownerId);
       const points = territory.path.map(([lat, lng]) => [lat, lng] as L.LatLngTuple);
       const polygon = L.polygon(points, {
-        color, weight: isMine ? 3 : 4, fillColor: color, fillOpacity: 0.52,
+        color, weight: isMine ? 3 : 4, fillColor: color, fillOpacity: 1,
       }).bindTooltip(`${Math.round(territory.areaM2).toLocaleString()} m² · ${isMine ? 'You' : 'Territory'}`).addTo(this.territoryLayer);
 
       // Render an always-visible owner tag near the center of every captured loop.
       // Use a text node so names from Google/Firebase are rendered as text, not HTML.
       const ownerName = territory.ownerName || this.playerNames.get(ownerId) || `Player ${ownerId.slice(0, 6)}`;
+      const labelCenter = polygon.getBounds().getCenter();
+      const coveredByNewerCapture = territories.slice(index + 1).some((newer) =>
+        newer.path.length >= 4 && ringContains(labelCenter.lat, labelCenter.lng, newer.path));
+      if (coveredByNewerCapture) continue;
       const tag = document.createElement('span');
       tag.className = 'territory-owner-tag';
       tag.style.setProperty('--owner-color', color);
       tag.textContent = ownerName;
-      const label = L.marker(polygon.getBounds().getCenter(), {
+      const label = L.marker(labelCenter, {
         icon: L.divIcon({ className: 'territory-owner-icon', html: tag, iconSize: [1, 1], iconAnchor: [0, 0] }),
         keyboard: false,
         interactive: false,

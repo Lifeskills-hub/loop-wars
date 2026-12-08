@@ -14,9 +14,10 @@ Location APIs require a secure context. `localhost` is allowed; a deployed site 
 ## Firebase setup
 
 1. Create a Firebase project in the [Firebase console](https://console.firebase.google.com/), register a Web App, and copy its web config values into `.env.local` (`VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`). These browser config values identify the app; Firestore security rules are what control access.
-2. In Firebase Authentication, enable **Anonymous** sign-in.
-3. Create a Cloud Firestore database.
-4. Publish the included `firestore.rules` to Firestore Rules (Firebase Console → Firestore Database → Rules). Or install the Firebase CLI, run `firebase init firestore` after selecting your project, and deploy with `firebase deploy --only firestore:rules`.
+2. In Firebase Authentication → Sign-in method, enable **Anonymous** and **Google** sign-in. Google linking upgrades the anonymous game identity, preserving its Firebase UID and territory ownership.
+3. In Authentication → Settings → Authorized domains, include the GitHub Pages host (`lifeskills-hub.github.io`) and your local development host.
+4. Create a Cloud Firestore database.
+5. Publish the included `firestore.rules` to Firestore Rules (Firebase Console → Firestore Database → Rules). The rules include the per-player active-trail save at `players/{uid}`. Or install the Firebase CLI, run `firebase init firestore` after selecting your project, and deploy with `firebase deploy --only firestore:rules`.
 5. Rebuild/redeploy after changing `.env.local`; Vite embeds `VITE_` values into the browser bundle.
 
 Without the config, Firebase is not contacted and the UI stays in local-only mode. Cloud territory reads are public so every player can see captured polygons. Writes require an authenticated anonymous player and are owner-scoped by rules. Configure Firebase App Check and quotas before a public launch.
@@ -35,9 +36,9 @@ Vite is configured with relative asset paths (`base: './'`) to support both proj
 
 - If the current GPS position is outside your owned territory, the game grants a 10 m starter base for that session. You can also start from an existing base.
 - The trail only appears after you leave your colored land. It closes when an accepted GPS fix returns to any of your territory, not necessarily the starting point.
-- A trail must be at least 25 m long and enclose at least 100 m² to capture. Accepted fixes must have accuracy of 50 m or better; trail points are spaced at least 4 m apart, except the return-to-land point is always included.
+- A trail must have at least four GPS points and enclose at least 25 m² to capture. Self-crossing GPS trails are split into valid filled regions. Accepted fixes must have accuracy of 50 m or better; the return-to-land check allows a small tolerance based on GPS accuracy.
 - After a capture, GPS stays active. A new trail begins automatically when you leave your expanded territory.
-- Territory paths are saved locally and synced to Firestore. Other players' territories are visible in different colors. Live opponent trails, trail cutting, and territory stealing are not implemented yet.
+- Captured territory and the active trail are saved in the browser and synced to Firestore. Google sign-in links the current anonymous player so that territory ownership and the active trail survive a refresh, browser close, or switch to another device. Use the same Google account on every device. Other players' territories are visible in different colors. Live opponent trails, trail cutting, and territory stealing are not implemented yet.
 
 ## Verification
 
@@ -48,6 +49,6 @@ Vite is configured with relative asset paths (`base: './'`) to support both proj
 - Live multiplayer trail presence, trail cutting, and territory stealing.
 - Server-authoritative capture verification and anti-spoofing (Cloud Functions or another trusted backend); current clients submit GPS paths and can fabricate them.
 - Reliable conflict resolution for overlapping captures, territory ownership changes, and leaderboard/stat aggregation.
-- Account linking and recovery so anonymous progress can move between devices.
-- Background tracking, offline map tiles, battery tuning, and route recovery after browser suspension.
+- Background GPS tracking while the browser is suspended, offline map tiles, and battery tuning.
+- Recovery/merge support for accounts that already have conflicting Firebase Google identities.
 - Moderation/reporting, rate limits/App Check rollout, telemetry/observability, and adversarial testing before a public multiplayer launch.

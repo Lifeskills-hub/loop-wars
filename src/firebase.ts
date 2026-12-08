@@ -1,7 +1,20 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, onAuthStateChanged, signInAnonymously, type Auth, type User } from 'firebase/auth';
-import { collection, getFirestore, onSnapshot, orderBy, query, setDoc, doc, type Firestore } from 'firebase/firestore';
-import type { Territory } from './types';
+import { getApp, getApps, initializeApp, type FirebaseError } from 'firebase/app';
+import {
+  browserLocalPersistence,
+  getAuth,
+  getRedirectResult,
+  GoogleAuthProvider,
+  linkWithRedirect,
+  onAuthStateChanged,
+  setPersistence,
+  signInAnonymously,
+  signInWithCredential,
+  signInWithRedirect,
+  type Auth,
+  type User,
+} from 'firebase/auth';
+import { collection, doc, getFirestore, onSnapshot, orderBy, query, setDoc, type Firestore } from 'firebase/firestore';
+import type { Position, Territory } from './types';
 
 const config = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -23,9 +36,23 @@ function connect(): Promise<User | null> {
 
 async function connectOnce(): Promise<User | null> {
   if (!firebaseReady) return null;
-  const app = initializeApp(config);
+  const app = getApps().length ? getApp() : initializeApp(config);
   auth = getAuth(app);
   db = getFirestore(app);
+  await setPersistence(auth, browserLocalPersistence);
+  // Resolves the Google account-link redirect after returning to the game.
+  try {
+    await getRedirectResult(auth);
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    const credential = GoogleAuthProvider.credentialFromError(error as FirebaseError);
+    if (credential && (code === 'auth/credential-already-in-use' || code === 'auth/email-already-in-use')) {
+      // If this Google identity already exists, sign into it; local game state is merged by the sync layer.
+      await signInWithCredential(auth, credential);
+    } else {
+      throw error;
+    }
+  }
   if (auth.currentUser) return auth.currentUser;
   return new Promise((resolve, reject) => {
     let unsubscribe = () => {};
@@ -33,26 +60,71 @@ async function connectOnce(): Promise<User | null> {
       unsubscribe();
       if (user) resolve(user);
       else {
-        try { resolve((await signInAnonymously(auth!)).user); } catch (error) { reject(error); }
+        try { resolve((await signInAnonymously(auth!)).user); }
+        catch (error) { reject(error); }
       }
     }, reject);
   });
 }
 
-export async function startTerritorySync(onTerritories: (territories: Territory[], userId: string) => void, onStatus: (status: string) => void): Promise<() => void> {
+export function accountLabel(user: User): string {
+  return user.isAnonymous ? 'Guest · not backed up to Google' : user.displayName || user.email || 'Google account connected';
+}
+
+export async function signInWithGoogle(): Promise<void> {
+  if (!auth?.currentUser) throw new Error('Game account is still connecting. Try again in a moment.');
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  if (auth.currentUser.isAnonymous) {
+    // Linking preserves the anonymous UID, so existing Firestore territories stay owned by this player.
+    await linkWithRedirect(auth.currentUser, provider);
+  } else {
+    await signInWithRedirect(auth, provider);
+  }
+}
+
+export interface CloudPlayerState {
+  activeTrail: Position[];
+  trailActive: boolean;
+}
+
+export async function startTerritorySync(
+  onTerritories: (territories: Territory[], userId: string) => void,
+  onStatus: (status: string) => void,
+  onAccount: (user: User) => void,
+  onPlayerState: (state: CloudPlayerState | null) => void,
+): Promise<() => void> {
   try {
     const user = await connect();
-    if (!user || !db) { onStatus('Offline mode · saved on this device'); return () => {}; }
+    if (!user || !db || !auth) { onStatus('Offline mode · saved on this device'); return () => {}; }
+    onAccount(user);
     onStatus('Cloud connected');
-    const q = query(collection(db, 'territories'), orderBy('capturedAt', 'desc'));
-    const unsubscribe = onSnapshot(q, (snapshot) => {
-      onTerritories(snapshot.docs.map((d) => ({ id: d.id, ...d.data() }) as Territory), user.uid);
+    const territoryQuery = query(collection(db, 'territories'), orderBy('capturedAt', 'desc'));
+    const stopTerritories = onSnapshot(territoryQuery, (snapshot) => {
+      onTerritories(snapshot.docs.map((item) => ({ id: item.id, ...item.data() }) as Territory), auth!.currentUser?.uid ?? user.uid);
     }, (error) => onStatus(`Cloud sync paused · ${error.message}`));
-    return unsubscribe;
+    const stopPlayer = onSnapshot(doc(db, 'players', user.uid), (snapshot) => {
+      const data = snapshot.data();
+      onPlayerState(data && Array.isArray(data.activeTrail)
+        ? { activeTrail: data.activeTrail as Position[], trailActive: data.trailActive === true }
+        : null);
+    }, (error) => onStatus(`Cloud save paused · ${error.message}`));
+    const stopAuth = onAuthStateChanged(auth, (currentUser) => { if (currentUser) onAccount(currentUser); });
+    return () => { stopTerritories(); stopPlayer(); stopAuth(); };
   } catch (error) {
     onStatus(`Offline mode · ${error instanceof Error ? error.message : 'Firebase unavailable'}`);
     return () => {};
   }
+}
+
+export async function savePlayerState(state: CloudPlayerState): Promise<void> {
+  const user = await connect();
+  if (!user || !db) return;
+  await setDoc(doc(db, 'players', user.uid), {
+    activeTrail: state.activeTrail,
+    trailActive: state.trailActive,
+    updatedAt: Date.now(),
+  });
 }
 
 export async function publishTerritory(territory: Territory): Promise<void> {

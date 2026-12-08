@@ -2,7 +2,7 @@ import { GAME } from './config';
 import { distanceMeters, formatArea } from './geo';
 import { GameMap } from './map';
 import { loadSave, saveGame } from './storage';
-import { createSpawnTerritory, createTrailTerritory, findTerritoryExitPoint, isInsideAnyTerritory } from './territory';
+import { createSpawnTerritory, createTrailTerritories, findTerritoryExitPoint, isInsideAnyTerritory } from './territory';
 import { GpsTracker } from './tracker';
 import type { GameSave, Position, Territory } from './types';
 import './style.css';
@@ -10,7 +10,7 @@ import './style.css';
 const root = document.querySelector<HTMLDivElement>('#app')!;
 root.innerHTML = `
   <main class="shell">
-    <header class="topbar"><a class="brand" href="#" aria-label="Loop Wars home"><span class="brand-mark">◎</span> LOOP<span class="brand-light">WARS</span></a><div class="cloud-pill"><span class="status-dot"></span><span id="cloud-status">Local save ready</span></div><button class="icon-button locate-button" id="locate" aria-label="Find my location" title="Find my location">⌖</button></header>
+    <header class="topbar"><a class="brand" href="#" aria-label="Loop Wars home"><span class="brand-mark">◎</span> LOOP<span class="brand-light">WARS</span></a><div class="cloud-pill"><span class="status-dot"></span><span id="cloud-status">Local save ready</span></div><button class="google-button" id="google-login" type="button" disabled>CONNECT GOOGLE</button><button class="icon-button locate-button" id="locate" aria-label="Find my location" title="Find my location">⌖</button></header>
     <section class="game-layout" aria-label="Territory map and game controls">
       <section class="map-wrap"><div id="map" aria-label="Live territory map"></div><div class="map-chip"><span class="live-dot"></span><span id="gps-label">MAP READY</span></div><div class="map-legend"><i></i> YOUR TERRITORY <i class="legend-route"></i> YOUR ROUTE</div><button class="mobile-start" id="mobile-start">START A LOOP <span>↗</span></button></section>
       <aside class="panel"><div class="eyebrow">CLAIM THE GROUND YOU WALK</div><h1>Every block<br/>is <em>up for grabs.</em></h1><p class="intro">Leave your colored land to draw a trail. Return to any of your territory to claim everything inside.</p>
@@ -33,31 +33,34 @@ const ui = {
 };
 
 let save: GameSave = loadSave();
-let path: Position[] = [];
+let path: Position[] = save.activeTrail;
 let toastTimer = 0;
-let trailActive = false;
+let trailActive = save.trailActive && path.length > 0;
 let spawnGrantedThisSession = false;
 let lastPosition: Position | undefined;
 let mapCenteredOnFix = false;
+let cloudSaveTimer = 0;
 const gameMap = new GameMap($('map'));
+if (trailActive) gameMap.setRoute(path);
+const isInOwnedLand = (position: Position): boolean => isInsideAnyTerritory(position, save.territories, Math.min(12, Math.max(4, position.accuracy * 0.3)));
 const tracker = new GpsTracker((position) => {
   gameMap.setUser(position);
   if (!mapCenteredOnFix) { gameMap.fit([position]); mapCenteredOnFix = true; }
   if (!spawnGrantedThisSession) {
-    if (!isInsideAnyTerritory(position, save.territories)) grantSpawnTerritory(position);
+    if (!trailActive && !isInOwnedLand(position)) grantSpawnTerritory(position);
     spawnGrantedThisSession = true;
   }
 
   if (trailActive) {
-    const returnedToLand = isInsideAnyTerritory(position, save.territories);
+    const returnedToLand = isInOwnedLand(position);
     const previousTrailPoint = path.at(-1);
     if (!previousTrailPoint || returnedToLand || distanceMeters(previousTrailPoint, position) >= GAME.minPointDistanceM) path.push(position);
     gameMap.setRoute(path);
     updateSession();
     if (returnedToLand) tryCaptureTrail();
-  } else if (!isInsideAnyTerritory(position, save.territories)) {
+  } else if (!isInOwnedLand(position)) {
     trailActive = true;
-    const boundary = lastPosition && isInsideAnyTerritory(lastPosition, save.territories)
+    const boundary = lastPosition && isInOwnedLand(lastPosition)
       ? findTerritoryExitPoint(lastPosition, position, save.territories)
       : position;
     path = distanceMeters(boundary, position) > 0.5 ? [boundary, position] : [position];
@@ -70,6 +73,7 @@ const tracker = new GpsTracker((position) => {
     updateSession();
   }
   lastPosition = position;
+  persistProgress();
 }, (status, message) => {
   ui.gps.textContent = status === 'tracking' ? 'GPS ACTIVE' : status.toUpperCase();
   ui.recording.classList.toggle('is-live', status === 'tracking');
@@ -103,6 +107,17 @@ function showToast(message: string): void {
   toastTimer = window.setTimeout(() => ui.toast.classList.remove('show'), 3400);
 }
 
+function persistProgress(syncCloud = false): void {
+  save.activeTrail = trailActive ? path : [];
+  save.trailActive = trailActive && path.length > 0;
+  saveGame(save);
+  window.clearTimeout(cloudSaveTimer);
+  cloudSaveTimer = window.setTimeout(() => {
+    void import('./firebase').then(({ savePlayerState }) => savePlayerState({ activeTrail: save.activeTrail, trailActive: save.trailActive }))
+      .catch(() => { /* Local save remains available when cloud sync is offline. */ });
+  }, syncCloud ? 0 : 4000);
+}
+
 function endWalk(clear = false): void {
   tracker.stop();
   if (clear) { path = []; trailActive = false; lastPosition = undefined; tracker.clearPath(); }
@@ -134,32 +149,33 @@ function finishTrail(): void {
   trailActive = false;
   gameMap.clearRoute();
   updateSession();
+  persistProgress(true);
 }
 
 function tryCaptureTrail(): void {
   if (path.length < 4) { finishTrail(); showToast('Trail closed too soon. Walk farther outside your land first.'); return; }
-  const walkedMeters = path.slice(1).reduce((sum, point, index) => sum + distanceMeters(path[index]!, point), 0);
-  const territory = createTrailTerritory(path);
-  if (walkedMeters < GAME.minLoopDistanceM || !Number.isFinite(territory.areaM2) || territory.areaM2 < GAME.minAreaM2) {
+  const territories = createTrailTerritories(path);
+  const capturedArea = territories.reduce((sum, territory) => sum + territory.areaM2, 0);
+  if (!Number.isFinite(capturedArea) || capturedArea < GAME.minAreaM2) {
     finishTrail();
     showToast(`Trail closed without a capture · walk farther and enclose at least ${GAME.minAreaM2} m².`);
     return;
   }
-  if (territory.areaM2 > GAME.maxAreaM2) {
+  if (capturedArea > GAME.maxAreaM2) {
     finishTrail();
     showToast('That trail encloses too much land to claim in one go.');
     return;
   }
-  save.territories.push(territory);
-  save.totalAreaM2 += territory.areaM2;
+  save.territories.push(...territories);
+  save.totalAreaM2 += capturedArea;
   save.loops += 1;
   saveGame(save);
-  gameMap.upsertTerritory(territory);
+  territories.forEach((territory) => gameMap.upsertTerritory(territory));
   renderStats();
   ui.save.textContent = 'SAVED ON THIS DEVICE';
-  showToast(`Ground captured · ${formatArea(territory.areaM2)} added. Leave your land to draw again.`);
+  showToast(`Ground captured · ${formatArea(capturedArea)} added. Leave your land to draw again.`);
   finishTrail();
-  void publish(territory);
+  territories.forEach((territory) => void publish(territory));
 }
 
 async function publish(territory: Territory): Promise<void> {
@@ -177,12 +193,18 @@ ui.start.addEventListener('click', () => {
   else { updateSession(); tracker.start(); }
 });
 ui.mobileStart.addEventListener('click', () => ui.start.click());
+$<HTMLButtonElement>('google-login').addEventListener('click', () => {
+  void import('./firebase').then(({ signInWithGoogle }) => signInWithGoogle()).catch((error) => {
+    const message = error instanceof Error ? error.message : 'Google sign-in could not start.';
+    showToast(message.includes('auth/operation-not-allowed') ? 'Enable Google sign-in in Firebase Authentication first.' : message);
+  });
+});
 $<HTMLButtonElement>('locate').addEventListener('click', () => gameMap.locate());
 $<HTMLButtonElement>('reset').addEventListener('click', () => {
   const confirmed = window.confirm('Reset your locally saved territories and stats?');
   if (!confirmed) return;
   endWalk(true);
-  save = { territories: [], totalAreaM2: 0, loops: 0, nickname: 'Wanderer' };
+  save = { territories: [], totalAreaM2: 0, loops: 0, nickname: 'Wanderer', activeTrail: [], trailActive: false };
   saveGame(save);
   renderStats();
   showToast('Local game reset.');
@@ -193,27 +215,77 @@ renderStats();
 gameMap.setTerritories(save.territories);
 const firebaseEnv = import.meta.env;
 if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
-  void import('./firebase').then(({ startTerritorySync, publishTerritory }) => startTerritorySync((cloudTerritories, userId) => {
+  let territoriesReady = false;
+  let playerStateReady = false;
+  let gpsStarted = false;
+  const startGpsAfterRestore = (): void => {
+    if (gpsStarted || !territoriesReady || !playerStateReady) return;
+    gpsStarted = true;
+    window.clearTimeout(gpsRestoreTimeout);
+    tracker.start();
+  };
+  const gpsRestoreTimeout = window.setTimeout(() => {
+    if (gpsStarted) return;
+    gpsStarted = true;
+    tracker.start();
+  }, 5000);
+  void import('./firebase').then(({ startTerritorySync, publishTerritory, accountLabel }) => startTerritorySync((cloudTerritories, userId) => {
     gameMap.setCurrentUser(userId);
     gameMap.setTerritories(cloudTerritories);
     const owned = cloudTerritories.filter((t) => t.ownerId === userId);
     const known = new Set(save.territories.map((t) => t.id));
-    for (const territory of owned) if (!known.has(territory.id)) save.territories.push(territory);
-    const localOnly = save.territories.filter((t) => t.ownerId === 'local' && !cloudTerritories.some((cloud) => cloud.id === t.id));
-    for (const territory of localOnly) void publishTerritory(territory).catch(() => {});
+    for (const territory of owned) if (!known.has(territory.id)) { save.territories.push(territory); known.add(territory.id); }
+    for (const territory of save.territories.filter((item) => item.ownerId === 'local')) {
+      const cloudCopy = cloudTerritories.find((item) => item.id === territory.id);
+      if (!cloudCopy) void publishTerritory(territory).catch(() => {});
+      else if (cloudCopy.ownerId !== userId) {
+        const migratedId = `${territory.id}-migrated-${userId}`;
+        if (!known.has(migratedId)) {
+          const migrated = { ...territory, id: migratedId };
+          save.territories.push(migrated);
+          gameMap.upsertTerritory(migrated);
+          void publishTerritory(migrated).catch(() => {});
+          known.add(migratedId);
+        }
+      }
+    }
     if (save.territories.length) {
       save.totalAreaM2 = save.territories.reduce((sum, t) => sum + t.areaM2, 0);
       save.loops = save.territories.filter((t) => !t.id.startsWith('spawn-')).length;
       saveGame(save);
       renderStats();
     }
-  }, (status) => { ui.cloud.textContent = status; })).catch(() => { ui.cloud.textContent = 'Local save ready'; });
+    territoriesReady = true;
+    startGpsAfterRestore();
+  }, (status) => { ui.cloud.textContent = status; }, (user) => {
+    gameMap.setCurrentUser(user.uid);
+    const login = $<HTMLButtonElement>('google-login');
+    login.disabled = false;
+    login.textContent = user.isAnonymous ? 'CONNECT GOOGLE' : 'GOOGLE SAVED';
+    login.title = accountLabel(user);
+    login.classList.toggle('is-connected', !user.isAnonymous);
+  }, (cloudState) => {
+    if (cloudState && !(save.trailActive && save.activeTrail.length >= cloudState.activeTrail.length)) {
+      path = cloudState.activeTrail;
+      trailActive = cloudState.trailActive && path.length > 0;
+      save.activeTrail = path;
+      save.trailActive = trailActive;
+      saveGame(save);
+      if (trailActive) gameMap.setRoute(path);
+      updateSession();
+    }
+    if (save.trailActive && (!cloudState || save.activeTrail.length > cloudState.activeTrail.length)) persistProgress(true);
+    playerStateReady = true;
+    startGpsAfterRestore();
+  })).then(() => { /* Firestore snapshots bootstrap GPS before tracking begins. */ })
+    .catch(() => { ui.cloud.textContent = 'Local save ready'; tracker.start(); });
 } else {
   ui.cloud.textContent = 'Local mode · Firebase not configured';
+  $<HTMLButtonElement>('google-login').textContent = 'CLOUD NOT CONFIGURED';
+  tracker.start();
 }
 
 window.addEventListener('beforeunload', () => tracker.stop());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persistProgress(true); });
 
-// The browser prompts for location on first visit. Once allowed, tracking starts
-// automatically on every visit without an extra start action.
-tracker.start();
+// With Firebase enabled, GPS waits briefly for cloud territories and active trail restoration.

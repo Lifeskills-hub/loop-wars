@@ -1,5 +1,7 @@
 import { GAME } from './config';
 import { polygonAreaM2 } from './geo';
+import { unkinkPolygon } from '@turf/unkink-polygon';
+import type { Feature, Polygon } from 'geojson';
 import type { Position, Territory } from './types';
 
 const EARTH_RADIUS_M = 6_371_000;
@@ -20,8 +22,30 @@ export function isInsideTerritory(position: Position, territory: Territory): boo
   return inside;
 }
 
-export function isInsideAnyTerritory(position: Position, territories: Territory[]): boolean {
-  return territories.some((territory) => isInsideTerritory(position, territory));
+function distanceToTerritoryEdgeMeters(position: Position, territory: Territory): number {
+  const ring = territory.path;
+  const latScale = 111_320;
+  const lngScale = latScale * Math.cos(position.lat * Math.PI / 180);
+  let nearest = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < ring.length; index += 1) {
+    const [latA, lngA] = ring[index]!;
+    const [latB, lngB] = ring[(index + 1) % ring.length]!;
+    const ax = (lngA - position.lng) * lngScale;
+    const ay = (latA - position.lat) * latScale;
+    const bx = (lngB - position.lng) * lngScale;
+    const by = (latB - position.lat) * latScale;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lengthSquared = dx * dx + dy * dy;
+    const ratio = lengthSquared ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / lengthSquared)) : 0;
+    nearest = Math.min(nearest, Math.hypot(ax + ratio * dx, ay + ratio * dy));
+  }
+  return nearest;
+}
+
+export function isInsideAnyTerritory(position: Position, territories: Territory[], gpsToleranceM = 0): boolean {
+  return territories.some((territory) => isInsideTerritory(position, territory)
+    || (gpsToleranceM > 0 && distanceToTerritoryEdgeMeters(position, territory) <= gpsToleranceM));
 }
 
 export function findTerritoryExitPoint(inside: Position, outside: Position, territories: Territory[]): Position {
@@ -68,13 +92,23 @@ export function createSpawnTerritory(center: Position): Territory {
   };
 }
 
-export function createTrailTerritory(path: Position[]): Territory {
-  const closed = [...path, path[0]!];
-  return {
-    id: `claim-${crypto.randomUUID()}`,
-    ownerId: 'local',
-    areaM2: polygonAreaM2(closed),
-    path: closed.map((point) => [point.lat, point.lng]),
-    capturedAt: Date.now(),
-  };
+export function createTrailTerritories(path: Position[]): Territory[] {
+  if (path.length < 4) return [];
+  const ring: [number, number][] = path.map((point) => [point.lng, point.lat]);
+  ring.push([...ring[0]!]);
+  const polygon: Feature<Polygon> = { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } };
+  try {
+    const capturedAt = Date.now();
+    return unkinkPolygon(polygon).features.flatMap((feature, index) => {
+      const coordinates = feature.geometry.coordinates[0];
+      if (!coordinates || coordinates.length < 4) return [];
+      const closed = coordinates.map(([lng, lat]) => [lat, lng] as [number, number]);
+      const points = closed.map(([lat, lng]) => ({ lat, lng, accuracy: 0, timestamp: capturedAt }));
+      const areaM2 = polygonAreaM2(points);
+      if (!Number.isFinite(areaM2) || areaM2 <= 0) return [];
+      return [{ id: `claim-${crypto.randomUUID()}-${index}`, ownerId: 'local', areaM2, path: closed, capturedAt }];
+    });
+  } catch {
+    return [];
+  }
 }

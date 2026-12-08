@@ -75,11 +75,12 @@ export class GameMap {
   private renderTerritories(): void {
     this.territoryLayer.clearLayers();
     for (const territory of this.territoryById.values()) {
+      if (territory.path.length < 4) continue;
       const isMine = territory.ownerId === 'local' || territory.ownerId === this.currentUserId;
       const hue = isMine ? 82 : Number.parseInt(territory.ownerId.slice(0, 6).replace(/[^0-9a-f]/gi, '0').padEnd(6, '0'), 16) % 360;
       L.polygon(territory.path.map(([lat, lng]) => [lat, lng] as L.LatLngTuple), {
         color: `hsl(${hue} 75% 58%)`, weight: 2, fillColor: `hsl(${hue} 78% 52%)`, fillOpacity: 0.48,
-      }).bindTooltip(`${Math.round(territory.areaM2).toLocaleString()} m² · ${territory.ownerId === 'local' ? 'You' : 'Territory'}`).addTo(this.territoryLayer);
+      }).bindTooltip(`${Math.round(territory.areaM2).toLocaleString()} m² · ${isMine ? 'You' : 'Territory'}`).addTo(this.territoryLayer);
     }
   }
 

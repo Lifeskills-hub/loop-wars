@@ -18,6 +18,8 @@ export interface GameSave {
   totalAreaM2: number;
   loops: number;
   nickname: string;
+  activeTrail: Position[];
+  trailActive: boolean;
 }
 
 export type TrackerStatus = 'idle' | 'tracking' | 'unsupported' | 'error';

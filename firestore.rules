@@ -18,5 +18,15 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['ownerId', 'areaM2', 'path', 'capturedAt']);
       allow delete: if request.auth != null && resource.data.ownerId == request.auth.uid;
     }
+    match /players/{playerId} {
+      allow read: if request.auth != null && request.auth.uid == playerId;
+      allow create, update: if request.auth != null
+        && request.auth.uid == playerId
+        && request.resource.data.keys().hasOnly(['activeTrail', 'trailActive', 'updatedAt'])
+        && request.resource.data.activeTrail is list
+        && request.resource.data.activeTrail.size() <= 5000
+        && request.resource.data.trailActive is bool
+        && request.resource.data.updatedAt is number;
+    }
   }
 }

@@ -24,6 +24,7 @@ export class GameMap {
   private territoryById = new Map<string, Territory>();
   private livePlayers = new Map<string, LivePlayerTrail>();
   private playerNames = new Map<string, string>();
+  private legendElement?: HTMLElement;
   private currentUserId?: string;
   private liveTrailRefresh = window.setInterval(() => this.renderLiveTrails(), 15000);
 
@@ -47,13 +48,19 @@ export class GameMap {
     this.map.locate({ setView: true, maxZoom: 17, enableHighAccuracy: true });
   }
 
+  setLegend(element: HTMLElement): void {
+    this.legendElement = element;
+    this.renderLegend();
+  }
+
   setUser(position: Position): void {
     const point: L.LatLngExpression = [position.lat, position.lng];
     if (!this.userMarker) this.userMarker = L.circleMarker(point, { radius: 7, color: '#f4fff7', weight: 3, fillColor: this.playerColor, fillOpacity: 1 }).addTo(this.map);
     else this.userMarker.setLatLng(point);
     this.userMarker.setStyle({ fillColor: this.playerColor });
-    if (!this.accuracyCircle) this.accuracyCircle = L.circle(point, { radius: position.accuracy, color: '#bafa65', weight: 1, fillOpacity: 0.07, interactive: false }).addTo(this.map);
+    if (!this.accuracyCircle) this.accuracyCircle = L.circle(point, { radius: position.accuracy, color: this.playerColor, weight: 1, fillOpacity: 0.07, interactive: false }).addTo(this.map);
     else this.accuracyCircle.setLatLng(point).setRadius(position.accuracy);
+    this.accuracyCircle.setStyle({ color: this.playerColor });
   }
 
   setRoute(points: Position[]): void {
@@ -65,7 +72,7 @@ export class GameMap {
     this.route.setStyle({ color: this.playerColor });
     const head = latlngs.at(-1);
     if (head) {
-      if (!this.routeHead) this.routeHead = L.circleMarker(head, { radius: 5, color: '#102017', weight: 2, fillColor: '#f4fff7', fillOpacity: 1, interactive: false }).addTo(this.map);
+      if (!this.routeHead) this.routeHead = L.circleMarker(head, { radius: 5, color: '#102017', weight: 2, fillColor: this.playerColor, fillOpacity: 1, interactive: false }).addTo(this.map);
       else this.routeHead.setLatLng(head);
       this.routeHead.setStyle({ opacity: 1, fillOpacity: 1 });
     }
@@ -81,20 +88,22 @@ export class GameMap {
   upsertTerritory(territory: Territory): void {
     this.territoryById.set(territory.id, territory);
     this.renderTerritories();
+    this.renderLegend();
   }
 
   setTerritories(territories: Territory[]): void {
     for (const territory of territories) this.territoryById.set(territory.id, territory);
     this.renderTerritories();
+    this.renderLegend();
   }
 
   setCurrentUser(userId: string, displayName?: string): void {
     this.currentUserId = userId;
     if (displayName) this.playerNames.set(userId, displayName);
     this.playerColor = this.colorForPlayer(userId);
-    this.route?.setStyle({ color: this.playerColor });
-    this.userMarker?.setStyle({ fillColor: this.playerColor });
+    this.syncPlayerAccent();
     this.renderTerritories();
+    this.renderLegend();
   }
 
   setLivePlayers(players: LivePlayerTrail[], currentUserId: string): number {
@@ -102,10 +111,10 @@ export class GameMap {
     this.livePlayers = new Map(players.filter((player) => player.id !== currentUserId).map((player) => [player.id, player]));
     for (const player of players) if (player.displayName) this.playerNames.set(player.id, player.displayName);
     this.playerColor = this.colorForPlayer(currentUserId);
-    this.route?.setStyle({ color: this.playerColor });
-    this.userMarker?.setStyle({ fillColor: this.playerColor });
+    this.syncPlayerAccent();
     this.renderTerritories();
     this.renderLiveTrails();
+    this.renderLegend();
     return players.filter((player) => player.id !== currentUserId
       && player.position && Date.now() - player.updatedAt <= 120000).length;
   }
@@ -174,6 +183,63 @@ export class GameMap {
     const index = Math.max(0, sortedOwners.indexOf(playerId));
     if (sortedOwners.length <= PLAYER_PALETTE.length) return PLAYER_PALETTE[index % PLAYER_PALETTE.length]!;
     return `hsl(${Math.round(index * 360 / sortedOwners.length)} 78% 48%)`;
+  }
+
+  private syncPlayerAccent(): void {
+    this.route?.setStyle({ color: this.playerColor });
+    this.routeHead?.setStyle({ fillColor: this.playerColor });
+    this.userMarker?.setStyle({ fillColor: this.playerColor });
+    this.accuracyCircle?.setStyle({ color: this.playerColor });
+    const gpsDot = this.map.getContainer().parentElement?.querySelector<HTMLElement>('.map-chip .live-dot');
+    if (gpsDot) {
+      gpsDot.style.backgroundColor = this.playerColor;
+      gpsDot.style.boxShadow = `0 0 10px ${this.playerColor}88`;
+    }
+  }
+
+  private renderLegend(): void {
+    if (!this.legendElement) return;
+    this.legendElement.replaceChildren();
+    this.legendElement.setAttribute('aria-label', 'Map legend: squares show land and lines show trails; each player has their own color.');
+
+    const landKey = document.createElement('span');
+    landKey.className = 'legend-key';
+    const landShape = document.createElement('i');
+    landShape.className = 'legend-land';
+    landKey.append(landShape, document.createTextNode('LAND'));
+    this.legendElement.append(landKey);
+
+    const trailKey = document.createElement('span');
+    trailKey.className = 'legend-key';
+    const trailShape = document.createElement('i');
+    trailShape.className = 'legend-route';
+    trailKey.append(trailShape, document.createTextNode('TRAIL'));
+    this.legendElement.append(trailKey);
+
+    const owners = new Set<string>();
+    for (const territory of this.territoryById.values()) {
+      owners.add(territory.ownerId === 'local' ? this.currentUserId || 'local' : territory.ownerId);
+    }
+    if (this.currentUserId) owners.add(this.currentUserId);
+    for (const player of this.livePlayers.values()) owners.add(player.id);
+
+    for (const ownerId of [...owners].sort()) {
+      const color = this.colorForPlayer(ownerId);
+      const ownedTerritory = [...this.territoryById.values()].find((item) => item.ownerId === ownerId || (item.ownerId === 'local' && ownerId === this.currentUserId));
+      const name = ownerId === this.currentUserId ? 'YOU' : this.playerNames.get(ownerId) || ownedTerritory?.ownerName || `Player ${ownerId.slice(0, 6)}`;
+      const entry = document.createElement('span');
+      entry.className = 'legend-owner';
+      const landSwatch = document.createElement('i');
+      landSwatch.className = 'legend-land';
+      landSwatch.style.backgroundColor = color;
+      const trailSwatch = document.createElement('i');
+      trailSwatch.className = 'legend-route';
+      trailSwatch.style.backgroundColor = color;
+      const label = document.createElement('span');
+      label.textContent = name;
+      entry.append(landSwatch, trailSwatch, label);
+      this.legendElement.append(entry);
+    }
   }
 
   destroy(): void {

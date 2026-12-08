@@ -12,7 +12,7 @@ root.innerHTML = `
   <main class="shell">
     <header class="topbar"><a class="brand" href="#" aria-label="Loop Wars home"><span class="brand-mark">◎</span> LOOP<span class="brand-light">WARS</span></a><div class="cloud-pill"><span class="status-dot"></span><span id="cloud-status">Local save ready</span></div><button class="google-button" id="google-login" type="button" disabled>CONNECT GOOGLE</button><button class="icon-button locate-button" id="locate" aria-label="Find my location" title="Find my location">⌖</button></header>
     <section class="game-layout" aria-label="Territory map and game controls">
-      <section class="map-wrap"><div id="map" aria-label="Live territory map"></div><div class="map-chip"><span class="live-dot"></span><span id="gps-label">MAP READY</span></div><div class="players-chip" id="players-status">PLAYERS: CONNECTING</div><div class="map-legend"><i></i> PLAYER LAND <i class="legend-route"></i> LIVE TRAIL</div><button class="mobile-start" id="mobile-start">START A LOOP <span>↗</span></button></section>
+      <section class="map-wrap"><div id="map" aria-label="Live territory map"></div><div class="map-chip"><span class="live-dot"></span><span id="gps-label">MAP READY</span></div><div class="players-chip" id="players-status">PLAYERS: CONNECTING</div><div class="map-legend" id="map-legend" aria-label="Map legend"></div><button class="mobile-start" id="mobile-start">START A LOOP <span>↗</span></button></section>
       <aside class="panel"><div class="eyebrow">CLAIM THE GROUND YOU WALK</div><h1>Every block<br/>is <em>up for grabs.</em></h1><p class="intro">Leave your colored land to draw a trail. Return to any of your territory to claim everything inside.</p>
         <div class="stats-grid"><div class="stat-card"><span class="stat-label">GROUND CLAIMED</span><strong id="area-stat">0 <small>m²</small></strong></div><div class="stat-card"><span class="stat-label">LOOPS CLOSED</span><strong id="loop-stat">0</strong></div></div>
         <div class="session-card"><div class="session-head"><span class="stat-label">CURRENT TRAIL</span><span class="recording" id="recording"><i></i> CONNECTING</span></div><div class="session-stats"><div><small>TRAIL DISTANCE</small><strong id="distance-stat">0 m</strong></div><div><small>TRAIL POINTS</small><strong id="points-stat">0</strong></div></div><div class="progress-track"><div id="progress" class="progress-fill"></div></div><p id="hint" class="hint">GPS starts automatically. Leave your territory to open a trail.</p></div>
@@ -42,6 +42,7 @@ let mapCenteredOnFix = false;
 let cloudSaveTimer = 0;
 const publishingTerritoryIds = new Set<string>();
 const gameMap = new GameMap($('map'));
+gameMap.setLegend($('map-legend'));
 if (trailActive) gameMap.setRoute(path);
 const isInOwnedLand = (position: Position): boolean => isInsideAnyTerritory(position, save.territories, Math.min(25, Math.max(8, position.accuracy * 0.75)));
 const tracker = new GpsTracker((position) => {
@@ -335,7 +336,7 @@ if (firebaseEnv.VITE_FIREBASE_PROJECT_ID) {
     territoriesReady = true;
     startGpsAfterRestore();
   }, (status) => { ui.cloud.textContent = status; }, (user) => {
-    gameMap.setCurrentUser(user.uid);
+    gameMap.setCurrentUser(user.uid, user.displayName || user.email?.split('@')[0]);
     renderGoogleAccount(user);
   }, (cloudState) => {
     if (cloudState && !(save.trailActive && save.activeTrail.length >= cloudState.activeTrail.length)) {

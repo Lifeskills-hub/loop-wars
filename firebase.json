@@ -1,0 +1,11 @@
+{
+  "auth": {
+    "providers": {
+      "anonymous": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Loop Wars",
+        "supportEmail": "lifeskills.orient@gmail.com"
+      }
+    }
+  }
+}

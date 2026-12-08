@@ -219,28 +219,19 @@ export class GameMap {
     this.legendElement.replaceChildren();
     this.legendElement.setAttribute('aria-label', 'Player color swatches. Squares show land and lines show trails.');
 
-    const owners = new Set<string>();
-    for (const territory of this.territoryById.values()) {
-      owners.add(territory.ownerId === 'local' ? this.currentUserId || 'local' : territory.ownerId);
-    }
-    if (this.currentUserId) owners.add(this.currentUserId);
-    for (const player of this.livePlayers.values()) owners.add(player.id);
-    if (!owners.size) owners.add('local');
-
-    for (const ownerId of [...owners].sort()) {
-      const color = this.colorForPlayer(ownerId);
-      const entry = document.createElement('span');
-      entry.className = 'legend-owner';
-      entry.setAttribute('aria-label', 'Player territory and trail color');
-      const landSwatch = document.createElement('i');
-      landSwatch.className = 'legend-land';
-      landSwatch.style.backgroundColor = color;
-      const trailSwatch = document.createElement('i');
-      trailSwatch.className = 'legend-route';
-      trailSwatch.style.backgroundColor = color;
-      entry.append(landSwatch, trailSwatch);
-      this.legendElement.append(entry);
-    }
+    const ownerId = this.currentUserId || 'local';
+    const color = this.colorForPlayer(ownerId);
+    const entry = document.createElement('span');
+    entry.className = 'legend-owner';
+    entry.setAttribute('aria-label', 'Your territory and trail color');
+    const landSwatch = document.createElement('i');
+    landSwatch.className = 'legend-land';
+    landSwatch.style.backgroundColor = color;
+    const trailSwatch = document.createElement('i');
+    trailSwatch.className = 'legend-route';
+    trailSwatch.style.backgroundColor = color;
+    entry.append(landSwatch, trailSwatch);
+    this.legendElement.append(entry);
   }
 
   destroy(): void {

@@ -22,6 +22,7 @@ export class GameMap {
   private playerColor = '#bafa65';
   private territoryLayer = L.layerGroup();
   private liveTrailLayer = L.layerGroup();
+  private remoteTrailPane = 'remoteTrailPane';
   private remotePlayerPane = 'remotePlayerPane';
   private territoryById = new Map<string, Territory>();
   private livePlayers = new Map<string, LivePlayerTrail>();
@@ -38,6 +39,7 @@ export class GameMap {
     // A second account tested at the same physical location can share the exact
     // same coordinates as the local marker. Keep remote markers above it so they
     // remain visible instead of being hidden by Leaflet's default marker pane.
+    this.map.createPane(this.remoteTrailPane).style.zIndex = '620';
     this.map.createPane(this.remotePlayerPane).style.zIndex = '650';
     this.territoryLayer.addTo(this.map);
     this.liveTrailLayer.addTo(this.map);
@@ -113,8 +115,8 @@ export class GameMap {
       const playerLabel = `Player ${player.id.slice(0, 6)}`;
       if (player.trail.length >= 2) {
         const points = player.trail.map(([lat, lng]) => [lat, lng] as L.LatLngTuple);
-        L.polyline(points, { color: '#101b16', weight: 10, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(this.liveTrailLayer);
-        L.polyline(points, { color, weight: 5, opacity: 0.95, lineCap: 'round', lineJoin: 'round', interactive: false })
+        L.polyline(points, { pane: this.remoteTrailPane, color: '#101b16', weight: 10, opacity: 0.9, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(this.liveTrailLayer);
+        L.polyline(points, { pane: this.remoteTrailPane, color, weight: 5, opacity: 0.95, lineCap: 'round', lineJoin: 'round', interactive: false })
           .bindTooltip(`${playerLabel} · LIVE TRAIL`).addTo(this.liveTrailLayer);
       }
       if (player.position) L.circleMarker(player.position, {
